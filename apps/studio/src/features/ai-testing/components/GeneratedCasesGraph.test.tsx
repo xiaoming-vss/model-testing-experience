@@ -68,6 +68,15 @@ describe('GeneratedCasesGraph', () => {
     expect(onSceneSelect).toHaveBeenCalledWith(buildGeneratedCasesModel(content)!.modules[0].scenes[0].id)
   })
 
+  it('已导入标记保留在用例节点和展开详情', async () => {
+    const model = buildGeneratedCasesModel(content, 'all', new Set(['new:0']))!
+    const { unmount } = setup({ model, selection: { kind: 'overview' } })
+    expect(await screen.findByRole('button', { name: '用例：验证保存' })).toHaveTextContent('已导入')
+    unmount()
+    setup({ model })
+    expect(await screen.findByRole('article', { name: '用例详情' })).toHaveTextContent('已导入')
+  })
+
   it('只展示标准字段且不重复编号', async () => {
     setup()
     expect(await screen.findByRole('article', { name: '用例详情' })).toBeInTheDocument()

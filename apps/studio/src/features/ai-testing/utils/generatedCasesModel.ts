@@ -1,6 +1,5 @@
 import { parseJsonRecord, toRecordArray } from '@/shared/utils/value'
 import { evidenceLabels, type Evidence } from './functionalDraft'
-import type { FunctionReview } from '../api/generationCandidates.contract'
 import { historyRows, type ChangeKind } from './functionChanges'
 import { parseGeneratedCases, toDisplayText, type GeneratedTestCase } from './functionalOutput'
 
@@ -9,18 +8,13 @@ export function readGeneratedCaseHistory(content: string) {
   return Array.isArray(value) ? toRecordArray(value) : null
 }
 
-/** A complete-cases artifact that records reused history and writes no case of its own. */
-export function hasOnlyGeneratedCaseHistory(content?: string | null) {
-  const value = parseJsonRecord(content)
-  return Array.isArray(value?.historicalCaseFindings) && Array.isArray(value?.cases) && value.cases.length === 0 && !historyRows(value).length
-}
-
 export type GeneratedCaseEntry = {
   /** 稳定值，沿用旧的「模块名:源序号」约定，避免外部选中状态失效。 */
   key: string
-  reviewKey: string
+  importKey: string
   changeType: ChangeKind
-  status?: string
+  imported: boolean
+  status?: '已导入'
   finding?: ReturnType<typeof historyRows>[number]
   assertions: string[]
   testCase: GeneratedTestCase
@@ -54,7 +48,7 @@ function caseTypeOf(testCase: GeneratedTestCase) {
     || toDisplayText(testCase.raw.type) || '未分类用例'
 }
 
-export function buildGeneratedCasesModel(content: string, filter: ChangeKind | 'all' = 'all', review?: FunctionReview, imported = false): GeneratedCasesModel | null {
+export function buildGeneratedCasesModel(content: string, filter: ChangeKind | 'all' = 'all', importedKeys?: ReadonlySet<string>): GeneratedCasesModel | null {
   const parsed = parseJsonRecord(content)
   const byCase = new Map<string, string[]>()
   for (const row of toRecordArray(parsed?.assertionEvidence) as Evidence[]) {
@@ -88,14 +82,13 @@ export function buildGeneratedCasesModel(content: string, filter: ChangeKind | '
       const finding = history[testCase.sourceIndex - cases.length]
       const changeType = finding?.decision ?? 'new'
       if (filter !== 'all' && changeType !== filter) return
-      const reviewKey = finding ? 'history:' + finding.original.caseId : 'new:' + testCase.sourceIndex
-      const action = review?.[reviewKey]
-      const status = action === 'reject' ? '已拒绝' : action === 'confirm' ? (imported ? '已入库' : '已确认') : review ? '待审核' : undefined
+      const importKey = finding ? 'history:' + finding.original.caseId : 'new:' + testCase.sourceIndex
+      const imported = importedKeys?.has(importKey) ?? false
       const caseType = caseTypeOf(testCase)
       const entry: GeneratedCaseEntry = {
-        reviewKey, status, changeType, finding,
+        importKey, imported, status: imported ? '已导入' : undefined, changeType, finding,
         assertions: byCase.get(toDisplayText(finding?.original.caseId ?? testCase.raw.case_id)) ?? [],
-        key: finding ? reviewKey : `${group.moduleName}:${testCase.sourceIndex}`,
+        key: finding ? importKey : `${group.moduleName}:${testCase.sourceIndex}`,
         testCase,
         moduleName: group.moduleName,
         caseType,

@@ -17,8 +17,7 @@ import {
   type GeneratedCasesModel,
 } from '../utils/generatedCasesModel'
 import type { GeneratedCasesSelection } from '../utils/generatedCasesGraph'
-import type { FunctionReview } from '../api/generationCandidates.contract'
-import type { ChangeKind, ReviewAction } from '../utils/functionChanges'
+import type { ChangeKind } from '../utils/functionChanges'
 import { ChangeToolbar, HistoryChangeDetail } from './FunctionChangeReview'
 import { GeneratedCaseHistory } from './GeneratedCaseHistory'
 import { GeneratedCasesGraph, type GeneratedCasesGraphHandle } from './GeneratedCasesGraph'
@@ -26,9 +25,7 @@ import { GRAPH_TOOL_BUTTON_CLASS, GRAPH_TOOL_BUTTON_STRONG_CLASS } from './graph
 import artifactStyles from '../styles/artifact-cases.module.css'
 
 type Props = {
-  review?: FunctionReview
-  onReview?: ReviewAction
-  imported?: boolean
+  importedKeys?: ReadonlySet<string>
   content: string
   onChange?: (content: string) => void
   /** 删除用例只在候选草稿工作台开启；版本阅读弹窗只读展示。 */
@@ -49,12 +46,11 @@ function scenesOfModule(module: GeneratedCasesModel['modules'][number]) {
   return module.scenes.map(scene => scene.id)
 }
 
-function GeneratedCasesFallback({ content, history, review }: {
-  review?: FunctionReview
+function GeneratedCasesFallback({ content, history }: {
   content: string
   history: ReturnType<typeof readGeneratedCaseHistory>
 }) {
-  const audit = <CoverageAudit content={content} review={review} />
+  const audit = <CoverageAudit content={content} />
   if (history) return <div className="min-h-0 flex-1 overflow-y-auto bg-app-surface p-4">
     {audit}
     <p className="mb-3 text-sm text-app-surface-text">本轮没有新生成的用例</p>
@@ -66,13 +62,14 @@ function GeneratedCasesFallback({ content, history, review }: {
   </div>
 }
 
-function reviewFocus(selection: GeneratedCasesSelection, model: GeneratedCasesModel, active?: GeneratedCaseEntry) {
+function selectionFocus(selection: GeneratedCasesSelection, model: GeneratedCasesModel, active?: GeneratedCaseEntry) {
   const module = selection.kind === 'module' ? model.modules.find(item => item.id === selection.id) : undefined
   const scene = selection.kind === 'scene' ? model.modules.flatMap(item => item.scenes).find(item => item.id === selection.id) : undefined
-  const targets = module?.entries ?? scene?.cases ?? model.entries
-  const scope = module?.title ?? scene?.title
-  const focus = { label: active?.testCase.displayName ?? scope ?? '全部用例', meta: active ? '用例' : scene ? '用例类型' : '模块', count: targets.length }
-  return { focus, targets, scope: scope ?? '筛选内' }
+  return {
+    label: active?.testCase.displayName ?? module?.title ?? scene?.title ?? '全部用例',
+    meta: active ? '用例' : scene ? '用例类型' : '模块',
+    count: module?.entries.length ?? scene?.cases.length ?? model.entries.length,
+  }
 }
 
 export function GeneratedCasesReviewView({
@@ -81,14 +78,14 @@ export function GeneratedCasesReviewView({
   allowDelete = false,
   rootTitle = '完整用例',
   selectedCaseKey,
-  onCaseSelect, review, onReview, imported,
+  onCaseSelect, importedKeys,
 }: Props) {
   const [filter, setFilter] = useState<ChangeKind | 'all'>('all')
   const [detailOpen, setDetailOpen] = useState(false)
-  const all = useMemo(() => buildGeneratedCasesModel(content, 'all', review, imported), [content, review, imported])
+  const all = useMemo(() => buildGeneratedCasesModel(content, 'all', importedKeys), [content, importedKeys])
   const effective = all?.entries.some(entry => entry.changeType === filter) ? filter : 'all'
-  const model = useMemo(() => effective === 'all' ? all : buildGeneratedCasesModel(content, effective, review, imported),
-    [content, effective, review, imported, all])
+  const model = useMemo(() => effective === 'all' ? all : buildGeneratedCasesModel(content, effective, importedKeys),
+    [content, effective, importedKeys, all])
   const history = useMemo(() => readGeneratedCaseHistory(content), [content])
   const [selection, setSelection] = useState<GeneratedCasesSelection>({ kind: 'overview' })
   const [expandedScenes, setExpandedScenes] = useState<Set<string>>(() => new Set())
@@ -237,18 +234,17 @@ export function GeneratedCasesReviewView({
     }
   }
 
-  if (!model || !all) return <GeneratedCasesFallback content={content} history={history} review={review} />
+  if (!model || !all) return <GeneratedCasesFallback content={content} history={history} />
 
-  const { focus, targets, scope } = reviewFocus(selection, model, activeEntry)
+  const focus = selectionFocus(selection, model, activeEntry)
 
   return <div className={cx('flex min-h-0 flex-1 flex-col overflow-hidden bg-app-surface', artifactStyles.scope)}>
     {dialog}
     <EvidenceReview content={content} onChange={onChange} />
-    <ChangeToolbar content={content} entries={all.entries} review={review} onReview={onReview} active={activeEntry} filter={effective}
-      targets={targets} scope={scope}
+    <ChangeToolbar content={content} entries={all.entries} showProgress={Boolean(importedKeys)} filter={effective}
       select={value => { setFilter(value); resetSelection(); setExpandedScenes(new Set()) }} />
     {activeEntry?.finding && detailOpen && <HistoryChangeDetail entry={activeEntry} content={content} onChange={onChange}
-      onReview={onReview} close={() => setDetailOpen(false)} />}
+      close={() => setDetailOpen(false)} />}
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col" aria-label="完整用例图谱">
         <h1 className="sr-only">{rootTitle}图谱</h1>
@@ -304,7 +300,7 @@ export function GeneratedCasesReviewView({
     </div>
     <Modal
       open={historyOpen}
-      title={<span className="flex flex-col gap-0.5"><span className="text-[10px] font-normal tracking-[0.04em] text-app-surface-text-muted">上一轮核验</span><span className="text-[13px] font-semibold text-app-surface-text">历史用例结论</span></span>}
+      title={<span className="inline-flex flex-col gap-0.5"><span className="text-[10px] font-normal tracking-[0.04em] text-app-surface-text-muted">上一轮核验</span><span className="text-[13px] font-semibold text-app-surface-text">历史用例结论</span></span>}
       footer={null}
       width={640}
       centered
