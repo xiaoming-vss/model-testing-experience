@@ -304,6 +304,8 @@ class Recording:
                 raise ValueError
             target["operationValue"] = str(patch["timeoutMs"])
         elif type(patch.get("waitMs")) is int and 0 < patch["waitMs"] <= 10000:
+            if order == 1 and target["keyword"] == "open":
+                raise Blocked("environment", evidence["errorMessage"] or "测试页面打开超时")
             templates.insert(
                 order - 1,
                 dict(
@@ -324,6 +326,8 @@ class Recording:
                 for e in m["expectationCoverage"]:
                     if (e["stepOrder"] or 0) >= order:
                         e["stepOrder"] += 1
+        elif order == 1 and target["keyword"] == "open":
+            raise Blocked("environment", evidence["errorMessage"] or "测试页面打开超时")
         else:
             raise Blocked("repair_exhausted", "仅允许修复定位和等待，禁止修改断言预期")
         _yaml([dict(row, stepsJson=templates)])

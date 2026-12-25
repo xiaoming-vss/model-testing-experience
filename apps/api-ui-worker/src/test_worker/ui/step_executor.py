@@ -284,11 +284,22 @@ class StepExecutor:
 
         try:
             if keyword == "open":
+                nav_timeout_ms = (
+                    max(timeout_ms, 20000) if step.timeout_ms is None else timeout_ms
+                )
                 await context.page.goto(
-                    resolved_step.operation_value or "", timeout=timeout_ms
+                    resolved_step.operation_value or "",
+                    timeout=nav_timeout_ms,
+                    wait_until="domcontentloaded",
                 )
             elif keyword == "reload":
-                await context.page.reload(timeout=timeout_ms)
+                nav_timeout_ms = (
+                    max(timeout_ms, 20000) if step.timeout_ms is None else timeout_ms
+                )
+                await context.page.reload(
+                    timeout=nav_timeout_ms,
+                    wait_until="domcontentloaded",
+                )
             elif keyword == "click":
                 await resolve_locator(context.page, resolved_step).click(
                     timeout=timeout_ms

@@ -171,7 +171,10 @@ def test_draft_replay_steps_and_failure_artifacts(case_id, tmp_path, monkeypatch
     result = asyncio.run(UiCaseRunner(config, client).run(snapshot))
     assert result.status == "failed" and "/missing" in result.error_message
     assert [s.success for s in result.step_results] == [True] * 13 + [False]
-    page.goto.assert_awaited_once_with(page.url, timeout=ANY)
+    page.goto.assert_awaited_once_with(
+        page.url, timeout=20000, wait_until="domcontentloaded"
+    )
+    page.reload.assert_awaited_once_with(timeout=20000, wait_until="domcontentloaded")
     login.fill.assert_awaited_once_with("extracted:secret", timeout=ANY)
     assert writes == [{"name": "record", "value": "extracted", "orderNo": 3}]
     assert result.step_results[2].save_results[0]["value"] == "extracted"

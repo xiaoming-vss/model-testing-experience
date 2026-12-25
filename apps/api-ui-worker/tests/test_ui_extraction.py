@@ -19,7 +19,9 @@ class FakePage:
         self.url = url
         self.reloaded = 0
 
-    async def reload(self, timeout: int | None = None) -> None:
+    async def reload(
+        self, timeout: int | None = None, wait_until: str | None = None
+    ) -> None:
         self.reloaded += 1
 
     async def screenshot(self, **kwargs) -> None:

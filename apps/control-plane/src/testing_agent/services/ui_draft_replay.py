@@ -139,7 +139,7 @@ class UiDraftReplay:
             "timeoutMs": body.timeout_ms,
             "writeMode": self.source["writeMode"],
             "triggerType": "ai_draft_replay",
-            "suite": ui_suite_payload(None),
+            "suite": {**ui_suite_payload(None), "defaultStepTimeoutMs": 15000},
             "case": case,
             "environment": ui_environment_payload(env),
         }
