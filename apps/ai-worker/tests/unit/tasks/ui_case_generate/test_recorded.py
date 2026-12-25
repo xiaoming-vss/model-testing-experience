@@ -34,6 +34,12 @@ from tests.unit.tasks.ui_case_generate.test_source_dispatch import _RecordingPre
 OPEN = dict(
     sourceStepNo=1, step=dict(keyword="open", stepName="打开", operationValue="{{baseUrl}}")
 )
+SLEEP = dict(sourceStepNo=1, step=dict(keyword="sleep", stepName="等待", operationValue="500"))
+RELOAD = dict(sourceStepNo=1, step=dict(keyword="reload", stepName="刷新"))
+SIBLING = dict(
+    sourceStepNo=1,
+    step=dict(keyword="click", stepName="切换菜单", locatorType="text", locatorValue="视频采集"),
+)
 EXPECTED = "页面显示记录名称“甲”。"
 ASSERT = dict(
     sourceStepNo=1,
@@ -119,6 +125,85 @@ class RecordedTests(unittest.TestCase):
         self.summary = json.loads(result.result_summary_json)
         self.artifact = json.loads(result.intermediate_json_text)["uiRecordedCases"]
         return self.artifact["cases"]
+
+    def prompt_payload(self, index: int) -> dict:
+        return json.loads(self.agent.await_args_list[index].kwargs["input_text"].rsplit("\n", 1)[1])
+
+    def test_third_sleep_redirects_to_sibling_without_recording_or_performing_it(self):
+        self.task.payload.extra_instruction = "优先检查任务中心下的视频采集"
+        self.browser.observe.side_effect = ["首页"] + ["暂无数据"] * 4 + ["名称：甲"] * 2
+        (row,) = self.execute([OPEN, SLEEP, SLEEP, SLEEP, SIBLING, ASSERT, DONE])
+        self.assertEqual(row["status"], "verified")
+        pivot = self.prompt_payload(4)
+        self.assertEqual(pivot["instruction"], self.task.payload.extra_instruction)
+        self.assertTrue(pivot["feedback"]["stagnated"])
+        self.assertEqual(pivot["feedback"]["consecutiveSleeps"], 2)
+        self.assertIn("同级菜单", pivot["feedback"]["hint"])
+        self.assertNotIn("stagnated", self.prompt_payload(5)["feedback"])
+        steps = row["stepsJson"]
+        self.assertEqual(pivot["steps"], steps[:3])
+        self.assertEqual(
+            [s["keyword"] for s in steps], ["open", "sleep", "sleep", "click", "assert_text"]
+        )
+        self.assertEqual([call.args[0] for call in self.browser.perform.await_args_list], steps)
+        self.assertEqual(row["stepMapping"][0]["mappedStepOrders"], [1, 2, 3, 4, 5])
+        self.assertEqual(self.yaml[0]["stepsJson"], steps)
+
+    def test_three_rejected_sleeps_block_without_replay(self):
+        (row,) = self.execute([OPEN] + [SLEEP] * 5)
+        self.assertEqual(row["blockingCategory"], "test_data")
+        self.assertIn("错误菜单", row["blockingReason"])
+        self.assertEqual(row["metrics"]["llmCalls"], 6)
+        self.assertTrue(self.prompt_payload(4)["feedback"]["stagnated"])
+        self.assertTrue(self.prompt_payload(5)["feedback"]["stagnated"])
+        self.assertEqual(self.browser.perform.await_count, 3)
+        self.assertEqual(len(row["stepsJson"]), 3)
+        self.client.post.assert_not_called()
+
+    def test_unchanged_actions_warn_and_preserve_locator_feedback(self):
+        self.browser.perform.side_effect = [{}, {}, {"ambiguous": True}, {}, {}]
+        (row,) = self.execute([OPEN, RELOAD, SIBLING, SIBLING, ASSERT, DONE])
+        feedback = self.prompt_payload(3)["feedback"]
+        self.assertTrue(feedback["locatorAmbiguous"])
+        self.assertTrue(feedback["stagnated"])
+        self.assertEqual(feedback["unchangedTurns"], 3)
+        self.assertIn("页签", feedback["hint"])
+        self.assertEqual(row["status"], "verified")
+
+    def test_repeated_reload_on_unchanged_page_is_bounded(self):
+        self.browser.route.side_effect = ["/"] + ["/tasks"] * 5
+        self.browser.observe.side_effect = [
+            f"paragraph [ref={ref}]: 暂无数据"
+            for ref in ("e1", "e1", "f1e1", "f2e1", "f2e1", "f2e1")
+        ]
+        (row,) = self.execute([OPEN] + [RELOAD] * 5)
+        self.assertEqual(row["blockingCategory"], "test_data")
+        self.assertEqual(self.browser.perform.await_count, 3)
+        self.assertEqual(row["stepMapping"][0]["mappedStepOrders"], [1, 2, 3])
+        self.assertIn("[ref=f2e1]", self.prompt_payload(3)["snapshot"])
+        for index in (3, 4, 5):
+            feedback = self.prompt_payload(index)["feedback"]
+            self.assertTrue(feedback["stagnated"])
+            self.assertEqual(feedback["unchangedTurns"], 2)
+        self.client.post.assert_not_called()
+
+    def test_unchanged_click_does_not_reset_reload_or_rejection_counts(self):
+        (row,) = self.execute([OPEN, RELOAD, RELOAD, SIBLING, SLEEP, SLEEP, SLEEP, RELOAD])
+        self.assertEqual(row["blockingCategory"], "test_data")
+        self.assertEqual(self.prompt_payload(3)["feedback"]["unchangedTurns"], 2)
+        self.assertEqual(self.prompt_payload(4)["feedback"]["unchangedTurns"], 3)
+        self.assertTrue(self.prompt_payload(7)["feedback"]["stagnated"])
+        self.assertEqual(
+            [s["keyword"] for s in row["stepsJson"]], ["open", "reload", "click", "sleep", "sleep"]
+        )
+
+    def test_route_change_resets_wait_and_rejection_counts(self):
+        self.browser.route.side_effect = ["/devices"] * 6 + ["/videos"] * 5
+        (row,) = self.execute([OPEN] + [SLEEP] * 4 + [SIBLING] + [SLEEP] * 3 + [ASSERT, DONE])
+        self.assertEqual(row["status"], "verified")
+        self.assertNotIn("stagnated", self.prompt_payload(6)["feedback"])
+        self.assertTrue(self.prompt_payload(9)["feedback"]["stagnated"])
+        self.assertEqual(sum(s["keyword"] == "sleep" for s in row["stepsJson"]), 4)
 
     def test_browser_only_and_poll_under_lease(self):
         self.assertEqual(required_skills(self.task), ["mtx-record-ui-test-case"])

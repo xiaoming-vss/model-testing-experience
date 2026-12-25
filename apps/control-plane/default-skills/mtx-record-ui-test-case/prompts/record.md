@@ -2,6 +2,12 @@
 
 读取 functionalCase.content.steps、stepMapping、steps 和最新 snapshot。只提议下一步。第一步 open 使用 {{baseUrl}}，考虑独立会话登录前置。账号密码只用 variableNames 提供的 {{变量名}}。无凭据时报告 auth。每次操作后依据新快照决定下一步。
 
+探索规则
+- instruction 非空时优先参考用户提供的入口和上下文，仍须遵守同源、writeMode 和原用例断言约束。
+- 用例未指定子菜单或入口页时，若列表为空、持续加载或缺少目标面板/控件，返回导航栏检查同一栏目下的同级菜单和页签。排查其他合理入口后仍无数据，才报告 test_data。
+- 页面无变化时最多 sleep 1–2 次。feedback.stagnated 为 true 时立即停止等待和刷新，改查同级菜单、页签或筛选条件；候选入口均已排查仍无法继续时，明确报告阻塞原因。
+- 快照中 textbox...[ref=...]: 后的值已脱敏。根据 steps 确认已填字段，除非更改值或已确认提交失败需重试，不要重复 input。
+
 返回示例
 ```json
 {"sourceStepNo":1,"semanticLabel":"名称","containerMarker":"记录详情","step":{"keyword":"assert_text","stepName":"核对名称","locatorType":"test_id","locatorValue":"name","comparator":"eq","operationValue":"甲"},"quote":"名称为甲"}

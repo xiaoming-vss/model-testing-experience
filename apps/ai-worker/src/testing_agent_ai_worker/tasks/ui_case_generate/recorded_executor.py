@@ -1,6 +1,7 @@
 """Record one action at a time and publish only independently replayed cases."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -34,6 +35,11 @@ from .surface_browser import BrowserUnavailable
 from .ui_step_extract import normalize_save_to
 
 LOGGER = logging.getLogger(__name__)
+
+STAGNATION_HINT = (
+    "页面连续操作后无变化，停止等待或刷新；请检查同级菜单/页签或筛选条件。"
+    "若正在登录或填表，按 steps 继续下一项。"
+)
 
 
 def _yaml(rows: list[dict]) -> str:
@@ -222,9 +228,29 @@ class Recording:
         steps = row["stepsJson"]
         feedback = {}
         failures = 0
+        consecutive_sleeps = stagnation_rejects = 0
+        unchanged_turns = unchanged_reloads = 0
+        previous_state = last_action = None
         for _ in range(80):
             snapshot = await browser.observe()
             route = await browser.route()
+            # Playwright renumbers refs on reload even when the page is identical.
+            stable_snapshot = re.sub(r"\[ref=(?:f\d+)?e\d+\]", "[ref]", snapshot)
+            state = (route, hashlib.sha256(stable_snapshot.encode("utf-8")).digest())
+            if state != previous_state:
+                unchanged_turns = unchanged_reloads = 0
+                if last_action and last_action != "sleep":
+                    stagnation_rejects = 0
+            elif last_action:
+                unchanged_turns += 1
+                if last_action == "reload":
+                    unchanged_reloads += 1
+                if unchanged_turns >= 3 or unchanged_reloads >= 2:
+                    feedback.update(
+                        stagnated=True, unchangedTurns=unchanged_turns, hint=STAGNATION_HINT
+                    )
+            # Rejected proposals and exclusions do not execute a browser action.
+            previous_state, last_action = state, None
             answer = await self.ask(case, row, phase="record", snapshot=snapshot, feedback=feedback)
             if answer.get("done") is True:
                 _complete(row)
@@ -250,10 +276,32 @@ class Recording:
             step = dict(
                 answer["step"], orderNo=len(steps) + 1, enabled=True, continueOnFailure=False
             )
-            if not steps and step["keyword"] != "open":
+            keyword = step["keyword"]
+            if not steps and keyword != "open":
                 raise Blocked("environment", "独立回放必须从打开测试页面开始")
-            if quote and not step["keyword"].startswith("assert_"):
+            if quote and not keyword.startswith("assert_"):
                 raise ValueError
+            if (keyword == "sleep" and consecutive_sleeps >= 2) or (
+                keyword == "reload" and unchanged_turns >= 2 and unchanged_reloads > 0
+            ):
+                stagnation_rejects += 1
+                if stagnation_rejects >= 3:
+                    raise Blocked(
+                        "test_data",
+                        "页面连续等待无变化，请检查是否进入错误菜单或在重试时补充入口提示",
+                    )
+                if keyword == "sleep":
+                    feedback = {
+                        "stagnated": True,
+                        "consecutiveSleeps": consecutive_sleeps,
+                        "hint": "页面连续等待无变化，禁止继续 sleep；请检查同级菜单/页签或其他入口，"
+                        "若已排查全部候选入口仍无数据再报告阻塞",
+                    }
+                else:
+                    feedback = dict(
+                        stagnated=True, unchangedTurns=unchanged_turns, hint=STAGNATION_HINT
+                    )
+                continue
             label = answer.get("semanticLabel", "")
             key = (route, answer.get("containerMarker", ""), label)
             cached = self.cache.get(key)
@@ -266,6 +314,8 @@ class Recording:
                 step["saveTo"] = normalize_save_to(step, field_path="step")
             _yaml([dict(row, stepsJson=steps + [step])])
             result = await self.act(browser, step, suffix, case_id=case["caseId"])
+            last_action = keyword
+            consecutive_sleeps = consecutive_sleeps + 1 if keyword == "sleep" else 0
             if result.get("ambiguous") or result.get("timing"):
                 failures += 1
                 if failures >= 4:
