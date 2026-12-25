@@ -472,13 +472,21 @@ class BrowserUseRecorder:
 
     def _llm(self) -> "BaseChatModel":
         from browser_use import ChatAnthropic, ChatOpenAI
+        from browser_use.llm import ChatDeepSeek
 
         credentials = self.recording.task.payload.llm_credentials
         if not credentials or not credentials.api_key:
             raise Blocked("environment", "缺少模型凭据")
         self.recording.secrets.add(credentials.api_key)
         api = getattr(self.recording.agent_config, "api", "openai-completions")
-        provider = ChatAnthropic if api == "anthropic-messages" else ChatOpenAI
+        is_deepseek = api != "anthropic-messages" and "deepseek" in credentials.model.lower()
+        provider = (
+            ChatAnthropic
+            if api == "anthropic-messages"
+            else ChatDeepSeek
+            if is_deepseek
+            else ChatOpenAI
+        )
         recorder = self
 
         class RecordingModel(provider):
@@ -505,10 +513,22 @@ class BrowserUseRecorder:
                     )
                     raise RuntimeError("模型请求失败") from None
 
+        if is_deepseek:
+            return RecordingModel(
+                model=credentials.model,
+                base_url=credentials.base_url or "https://api.deepseek.com/v1",
+                api_key=credentials.api_key,
+                timeout=75,
+            )
         extra = (
             {}
             if api == "anthropic-messages"
-            else dict(frequency_penalty=None, reasoning_effort=None)
+            else dict(
+                frequency_penalty=None,
+                reasoning_effort=None,
+                max_completion_tokens=None,
+                add_schema_to_system_prompt=True,
+            )
         )
         return RecordingModel(
             model=credentials.model,
@@ -546,6 +566,7 @@ class BrowserUseRecorder:
                 message_compaction=False,
                 final_response_after_failure=False,
             )
+            browser.vision = bool(agent.settings.use_vision)
             try:
                 # Drive individual steps so the SDK does not install process signal
                 # handlers and a mismatch or guard rejection ends the case immediately.

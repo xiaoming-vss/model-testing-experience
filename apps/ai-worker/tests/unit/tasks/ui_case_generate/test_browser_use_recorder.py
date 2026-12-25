@@ -346,14 +346,17 @@ class RoutingTests(unittest.TestCase):
 
     def test_provider_and_tool_allowlist(self):
         from browser_use import ChatAnthropic, ChatOpenAI
+        from browser_use.llm import ChatDeepSeek
 
         recording, case = fixture(self)
         recorder = BrowserUseRecorder(recording, case, _row(case))
-        for api, cls in [
-            ("openai-completions", ChatOpenAI),
-            ("openai-responses", ChatOpenAI),
-            ("anthropic-messages", ChatAnthropic),
+        for api, model_name, cls in [
+            ("openai-completions", "gpt-test", ChatOpenAI),
+            ("openai-completions", "deepseek-chat", ChatDeepSeek),
+            ("openai-responses", "gpt-test", ChatOpenAI),
+            ("anthropic-messages", "claude-sonnet", ChatAnthropic),
         ]:
+            recording.task.payload.llm_credentials.model = model_name
             recording.agent_config = PiConfig(api=api)
             model = recorder._llm()
             self.assertIsInstance(model, cls)
