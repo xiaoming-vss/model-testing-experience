@@ -335,7 +335,7 @@ class RoutingTests(unittest.TestCase):
         settings = UiGenerationConfig()
         self.assertEqual(settings.recorded_engine, "mcp")
         self.assertEqual(settings.recording_options(), ("mcp", True))
-        self.assertEqual(settings.browser_use_max_steps, 40)
+        self.assertEqual(settings.browser_use_max_steps, 60)
         for n in [4, 121]:
             with self.assertRaises(ValueError):
                 UiGenerationConfig(browser_use_max_steps=n)

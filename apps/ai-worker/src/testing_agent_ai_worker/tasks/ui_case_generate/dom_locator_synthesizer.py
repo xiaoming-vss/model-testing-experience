@@ -43,9 +43,10 @@ _CANDIDATES = r"""
       matches = el.checked === want;
       cs = want ? ':checked' : ':not(:checked)';
     } else {
-      const token = Array.from(el.classList).find(c => /(^|-)checked$/.test(c))
+      const token = Array.from(el.classList).find(c => /(^|-)checked$|--active$/.test(c))
         || (el.matches('.ant-switch') ? 'ant-switch-checked' :
-            el.matches('.el-switch') ? 'is-checked' : null);
+            el.matches('.el-switch') ? 'is-checked' :
+            el.matches('.n-switch') ? 'n-switch--active' : null);
       if (!token || aria !== null) return null;
       matches = el.classList.contains(token) === want;
       cs = want ? '.'+CSS.escape(token) : ':not(.'+CSS.escape(token)+')';
@@ -155,8 +156,14 @@ async def synthesize_locator(
     target = element
     if state_check:
         handle = await element.evaluate_handle(
-            """el => el.closest('[role=switch],[role=checkbox],input[type=checkbox],'
-            + '.ant-switch,.el-switch,[aria-checked]') || el"""
+            """el => {
+              const sel = '[role=switch],[role=checkbox],input[type=checkbox],'
+                + '.ant-switch,.el-switch,.n-switch,[aria-checked]';
+              const up = el.closest(sel);
+              if (up) return up;
+              const down = el.querySelectorAll(sel);
+              return down.length === 1 ? down[0] : el;
+            }"""
         )
         target = handle.as_element()
     try:

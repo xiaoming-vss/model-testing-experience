@@ -134,11 +134,20 @@ class BrowserUseRecorder:
     def _mapping(self, number: int, fragment: str | None = None) -> dict:
         if not 1 <= number <= len(self.row["stepMapping"]):
             raise ValueError("功能步骤编号越界")
+        if number > self.current:
+            prev = self.row["stepMapping"][self.current - 1]
+            prior_prev = "".join(e["quote"] for e in prev["expectationCoverage"])
+            remaining = prev["sourceExpected"][len(prior_prev) :]
+            if remaining:
+                raise ValueError(
+                    f"步骤 {self.current} 还有未覆盖的预期片段「{remaining}」，请先补齐断言或排除说明再进入步骤 {number}"
+                )
         mapping = self.row["stepMapping"][number - 1]
         if fragment is not None:
             prior = "".join(e["quote"] for e in mapping["expectationCoverage"])
             if not fragment or not mapping["sourceExpected"].startswith(prior + fragment):
-                raise ValueError("quote 必须为当前步骤预期原文的下一个片段")
+                remaining = mapping["sourceExpected"][len(prior) :]
+                raise ValueError(f"quote 必须以步骤 {number} 剩余预期原文开头：「{remaining}」")
         self.current = number
         return mapping
 
@@ -200,7 +209,14 @@ class BrowserUseRecorder:
         try:
             if index is not None:
                 async with browser.element(index) as (element, ax):
-                    locator = await synthesize_locator(browser.page, element, state, **ax)
+                    try:
+                        locator = await synthesize_locator(browser.page, element, state, **ax)
+                    except Blocked as exc:
+                        if exc.category == "locator_ambiguous" and state:
+                            raise ValueError(
+                                f"索引 {index} 不是可核实状态的开关/复选框，请改选对应的 switch/checkbox 控件索引"
+                            ) from None
+                        raise
                     step.update(
                         locatorType=locator["locatorType"], locatorValue=locator["locatorValue"]
                     )
@@ -559,7 +575,7 @@ class BrowserUseRecorder:
                 browser_session=browser.session,
                 sensitive_data=browser.sensitive,
                 use_vision=self.recording.vision,
-                max_actions_per_step=1,
+                max_actions_per_step=5,
                 directly_open_url=False,
                 use_judge=False,
                 enable_planning=False,

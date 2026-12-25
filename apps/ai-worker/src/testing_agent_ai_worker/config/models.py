@@ -121,7 +121,7 @@ class UiGenerationConfig(BaseModel):
     browser_executable_path: str = ""
     recorded_engine: Literal["mcp", "browser_use"] = "mcp"
     browser_use_use_vision: bool = True
-    browser_use_max_steps: int = Field(default=40, ge=5, le=120)
+    browser_use_max_steps: int = Field(default=60, ge=5, le=120)
 
     def recording_options(self) -> tuple[str, bool]:
         engine = os.getenv("MTX_UI_RECORDED_ENGINE", self.recorded_engine).strip().lower()
