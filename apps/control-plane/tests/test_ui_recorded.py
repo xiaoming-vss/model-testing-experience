@@ -14,6 +14,7 @@ from support.project_api import api as api
 from support.ui_generation_fixtures import read as ui_fixture
 
 from testing_agent.core.config import get_settings
+from testing_agent.core.errors import AppError, ErrBadRequest
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.api_environment_var import ApiEnvironmentVar
@@ -26,6 +27,7 @@ from testing_agent.models.worker_task import WorkerTask
 from testing_agent.services.live_debug_cleanup import recover_ui_debug_runs
 from testing_agent.services.repo_gitlab_access import RepoGitlabAccess
 from testing_agent.services.repository_profile_current import RepositoryProfileCurrent
+from testing_agent.services.ui_generation_contracts import validate_recorded_cases
 from testing_agent.services.ui_generation_source import UiGenerationSourceService
 
 STEPS = [
@@ -387,7 +389,7 @@ def test_recorded_repository_pin(workflow, monkeypatch):
     assert "uiSurfaceMaterial" not in snapshot["source"]
 
 
-def finish(w, rows):
+def finish(w, rows, *, published=()):
     metadata = {
         "schemaVersion": "ui_recorded_cases/1.0",
         "environmentId": "env",
@@ -399,8 +401,7 @@ def finish(w, rows):
     }
     items = [
         {"name": row["name"], "stepsJson": row["stepsJson"], "orderNo": i, "enabled": True}
-        for i, row in enumerate(rows, 1)
-        if row["status"] == "verified"
+        for i, row in enumerate(published, 1)
     ]
     completed = w.api.post(
         w.internal + "/completed",
@@ -428,22 +429,39 @@ def finish(w, rows):
     return candidate
 
 
-def test_recorded_retry_and_import(workflow):
+@pytest.mark.parametrize(
+    ("status", "coverage", "replay"),
+    [
+        ("verified", "full", {"status": "success"}),
+        ("suspected_defect", "full", {"status": "failed"}),
+        ("suspected_defect", "partial", None),
+    ],
+)
+def test_recorded_retry_and_import(workflow, status, coverage, replay):
     w = workflow
     launch(w, prepare(w))
-    passed = {
+    assertion = {
+        **STEPS[0],
+        "orderNo": 2,
+        "stepName": "检查记录名称",
+        "keyword": "assert_text",
+        "locatorValue": "//h1",
+        "operationValue": "记录名称",
+        "comparator": "eq",
+    }
+    recording = {
         "functionCaseId": "C1",
         "functionCaseTitle": "显示记录名称",
         "module": "记录",
         "name": "点击",
-        "status": "verified",
-        "coverage": "full",
+        "status": status,
+        "coverage": coverage,
         "limitations": [],
-        "replay": {"status": "success"},
-        "stepsJson": STEPS,
+        "replay": replay,
+        "stepsJson": [*STEPS, assertion],
     }
     blocked = {"functionCaseId": "C2", "status": "blocked", "coverage": "excluded"}
-    candidate = finish(w, [passed, blocked])
+    candidate = finish(w, [recording, blocked], published=[recording])
     stage = w.ui_base + "/stages/ui_yaml"
     response = w.api.post(
         stage + "/adoption",
@@ -460,7 +478,7 @@ def test_recorded_retry_and_import(workflow):
     assert response.status_code == 200, response.text
     token = response.json()["data"]["contentToken"]
     current = w.ui_base + "/stages/ui_yaml/current"
-    assert read(w, current)["uiRecordedCases"]["cases"] == [passed, blocked]
+    assert read(w, current)["uiRecordedCases"]["cases"] == [recording, blocked]
     preview = w.api.post(
         current + "/import/preview",
         headers=w.headers,
@@ -470,6 +488,7 @@ def test_recorded_retry_and_import(workflow):
     item = preview.json()["data"]["uiImportItems"][0]
     assert item["softwareRepositoryId"] is None
     assert item["bindings"][0]["functionCaseId"] == "C1"
+    assert item["bindings"][0]["coverage"] == coverage
     data = preview.json()["data"]
     imported = w.api.post(
         current + "/import",
@@ -485,6 +504,8 @@ def test_recorded_retry_and_import(workflow):
     assert imported.status_code == 200 and imported.json()["data"]["imported"], imported.text
     saved = read(w, "/v1/ui-test-cases/" + imported.json()["data"]["changedCaseIds"][0])
     assert saved["functionLinks"][0]["source"] == "generated"
+    assert saved["functionLinks"][0]["coverage"] == coverage
+    assert saved["stepsJson"][1]["operationValue"] == assertion["operationValue"]
     assert not saved.get("softwareRepositoryId")
     retry = w.url + "/" + candidate["candidateId"] + "/retry-cases"
     request = {
@@ -501,7 +522,7 @@ def test_recorded_retry_and_import(workflow):
     assert retried.status_code == 200, retried.text
     snapshot = attempt_snapshot(w, retried.json()["data"])
     for section in ("source", "config"):
-        assert snapshot[section]["preservedCases"] == [passed]
+        assert snapshot[section]["preservedCases"] == [recording]
         assert snapshot[section]["retryCaseIds"] == ["C2"]
 
 
@@ -514,13 +535,70 @@ def test_recorded_all_blocked(workflow):
     finish(
         w,
         [
-            {"functionCaseId": "C1", "status": "suspected_defect"},
+            {"functionCaseId": "C1", "status": "suspected_defect", "coverage": "excluded"},
             {"functionCaseId": "C2", "status": "blocked"},
         ],
     )
 
 
-def test_recorded_import_filters_unverified_rows_and_uses_recorded_bindings():
+@pytest.fixture
+def recorded_artifact():
+    source = {
+        "functionalCases": [{"caseId": "C1"}],
+        "environmentId": "env",
+        "writeMode": "read_only",
+    }
+    row = {
+        "name": "点击",
+        "stepsJson": STEPS,
+        "functionCaseId": "C1",
+        "functionCaseTitle": "显示记录名称",
+        "status": "suspected_defect",
+        "coverage": "full",
+    }
+    artifact = {
+        "schemaVersion": "ui_recorded_cases/1.0",
+        "environmentId": "env",
+        "writeMode": "read_only",
+        "cases": [row],
+    }
+    return source, artifact
+
+
+@pytest.mark.parametrize("status", ["blocked", "suspected_defect"])
+def test_excluded_recording_cannot_contribute_yaml(recorded_artifact, status):
+    source, artifact = recorded_artifact
+    row = artifact["cases"][0]
+    row.update(status=status, coverage="excluded")
+    item = {"name": row["name"], "stepsJson": row["stepsJson"]}
+    assert validate_recorded_cases(source, artifact, "[]") == artifact
+    with pytest.raises(AppError) as error:
+        validate_recorded_cases(source, artifact, json.dumps([item]))
+    assert error.value.code == ErrBadRequest.code
+
+
+@pytest.mark.parametrize("change", [{"stepsJson": []}, {"name": ""}, {"functionCaseTitle": ""}])
+def test_complete_mismatch_requires_valid_recording(recorded_artifact, change):
+    source, artifact = recorded_artifact
+    row = artifact["cases"][0]
+    row.update(change)
+    item = {"name": row["name"], "stepsJson": row["stepsJson"]}
+    with pytest.raises(AppError):
+        validate_recorded_cases(source, artifact, json.dumps([item]))
+
+
+def test_complete_mismatch_cannot_reuse_a_published_name(recorded_artifact):
+    source, artifact = recorded_artifact
+    row = artifact["cases"][0]
+    source["functionalCases"].append({"caseId": "C2"})
+    artifact["cases"].append({**row, "functionCaseId": "C2"})
+    with pytest.raises(AppError):
+        validate_recorded_cases(
+            source, artifact, json.dumps([{"name": "点击", "stepsJson": STEPS}])
+        )
+
+
+def test_recorded_import_filters_ineligible_rows_and_uses_recorded_bindings():
 
     from testing_agent.services.ui_generate_import import frozen_ui_items
 
@@ -538,6 +616,15 @@ def test_recorded_import_filters_unverified_rows_and_uses_recorded_bindings():
         row,
         {**row, "name": "失败", "replay": {"status": "failed"}},
         {**row, "name": "阻塞", "status": "blocked"},
+        {**row, "name": "排除", "coverage": "excluded"},
+        {**row, "name": "缺步骤", "status": "suspected_defect", "stepsJson": []},
+        {
+            **row,
+            "name": "中途停止",
+            "status": "suspected_defect",
+            "coverage": "excluded",
+            "stepsJson": STEPS,
+        },
     ]
     recorded = {"cases": cases, "sourceRepository": {"softwareRepositoryId": "repo"}}
     source = SimpleNamespace(

@@ -23,6 +23,7 @@ export function UiRecordedReviewView({ artifact, onRetry, onShowRaw }: {
   const { cases, sourceRepository } = artifact
   const selected = cases.find(item => item.functionCaseId === id) ?? cases[0]
   const failed = cases.filter(item => !canImportRecording(item))
+  const mismatches = cases.filter(item => item.status === 'suspected_defect' && canImportRecording(item)).length
   return <section aria-label="录制结果" className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto">
     <div className="flex flex-wrap items-center gap-2 border-b border-[var(--app-surface-divider)] pb-3">
       {Object.entries(statuses).map(([status, label]) => <Tag key={status}>{label} {cases.filter(item => item.status === status).length}</Tag>)}
@@ -33,7 +34,9 @@ export function UiRecordedReviewView({ artifact, onRetry, onShowRaw }: {
       <span title={artifact.baseUrl}>{artifact.environmentName}</span>
       <span>{artifact.writeMode === 'read_only' ? '只读安全模式' : '允许测试环境写操作'}</span>
       <span title={sourceRepository?.commit}>{sourceRepository ? sourceRepository.pathWithNamespace + (sourceRepository.sourceConsulted ? ' · 已参考源码' : ' · 未参考源码') : '纯浏览器 · 未参考源码'}</span>
-      <span>{cases.length - failed.length} 条回放通过，可在采用后导入</span>
+      <span>{cases.length - failed.length} 条用例可在采用后导入
+        {mismatches > 0 && `（含 ${mismatches} 条当前环境断言未通过，已保留预期断言，以正式执行为准）`}
+      </span>
     </div>
     <div className="grid min-h-0 flex-1 grid-cols-[minmax(12rem,30%)_1fr] gap-4 max-md:flex max-md:flex-col">
       <nav aria-label="录制用例" className="overflow-auto max-md:max-h-40 max-md:shrink-0">
@@ -57,6 +60,9 @@ function CaseDetail({ item, onRetry }: { item: UiRecordedCaseItem; onRetry?: (id
       <Tag>{coverage[item.coverage]}</Tag>
       {onRetry && <Button size="small" onClick={() => onRetry([item.functionCaseId])}>重试此用例</Button>}
     </div>
+    {item.status === 'suspected_defect' && canImportRecording(item) && <Alert type="info" showIcon
+      title="所有步骤和定位器均已录制，可导入"
+      description="当前环境的结果与预期不符。已保留预期断言，断言是否通过以正式执行结果为准。" />}
     {item.limitations.map((text, i) => <p key={i}>覆盖限制 · {text}</p>)}
     {(blockingCategory || item.blockingReason) && <Alert type="warning" showIcon className="mt-3"
       title={blockingCategory ? categories[blockingCategory] : statuses[item.status]} description={item.blockingReason} />}
