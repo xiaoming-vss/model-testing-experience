@@ -197,11 +197,7 @@ def reconstruct_source_closure(
             raise SourceClosureError("source_unknown")
         required = frozenset(
             (kind_for_stage(name), name)
-            for name in upstream_stages(
-                record.chain_kind,
-                record.stage,
-                root_kinds=frozenset(r.resource_kind for r in manifest.root_sources),
-            )
+            for name in upstream_stages(record.chain_kind, record.stage)
         )
         optional = optional_upstream_stages(record.chain_kind, record.stage)
         required = required.union(

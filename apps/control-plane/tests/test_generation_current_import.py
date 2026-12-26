@@ -285,6 +285,9 @@ async def test_api_and_ui_import_use_current_without_attempt_dependency(
         )
     else:
         sync.add(UiTestSuite(suite_id="target", project_id="p", name="ui"))
+        sync.add(FunctionTestSuite(suite_id="function", requirement_id="req", name="登录"))
+        sync.flush()
+        sync.add(FunctionTestCase(case_id="functional-case", suite_id="function", title="Login"))
     sync.commit()
     session = AsyncSessionAdapter(sync)
     bundle = generation_services(AiGenerateTaskRepository(session))
@@ -293,7 +296,7 @@ async def test_api_and_ui_import_use_current_without_attempt_dependency(
         requirement_id="req",
         kind=kind,
         stage=stage,
-        current_token=f"{kind}-current-2",
+        current_token="api-current-2" if kind == "api" else "ui-current-0",
         target_id="target" if kind == "api" else "",
         actor_id="u",
         current_root_hashes={root.key: root.content_hash},
@@ -323,8 +326,8 @@ async def test_api_and_ui_import_use_current_without_attempt_dependency(
     sync.commit()
     assert result["imported"] and len(result["importRecords"]) == 1
     receipt = sync.query(AiGenerateImport).one()
-    assert (
-        receipt.source_attempt_id is None and receipt.source_candidate_id == f"{kind}-candidate-2"
+    assert receipt.source_attempt_id is None and receipt.source_candidate_id == (
+        "api-candidate-2" if kind == "api" else "ui-candidate-0"
     )
     assert sync.query(ApiCase if kind == "api" else UiTestCase).count() == 1
     if kind == "api":

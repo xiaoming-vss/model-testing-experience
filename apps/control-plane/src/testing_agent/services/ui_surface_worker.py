@@ -1,4 +1,4 @@
-"""Read-only browser credentials for the currently leased UI surface verification attempt."""
+"""Read-only browser credentials for the currently leased UI recording attempt."""
 
 # transaction-bound: the active lease, attempt authority and credential read share one session.
 
@@ -28,10 +28,8 @@ async def get_ui_surface_browser(
     if (
         task.task_type != "ui_case_generate"
         or stage is None
-        or not (
-            (stage.stage == "ui_surface" and source.get("uiSurfaceMaterial"))
-            or (stage.stage == "ui_yaml" and source.get("uiWorkflowVersion") == "ui_recorded/1.0")
-        )
+        or stage.stage != "ui_yaml"
+        or source.get("uiWorkflowVersion") != "ui_recorded/1.0"
     ):
         raise ErrNotFound()
     attempt = await session.get(AiGenerationAttempt, authority.attempt_id)

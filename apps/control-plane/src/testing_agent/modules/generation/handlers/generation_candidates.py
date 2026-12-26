@@ -9,14 +9,12 @@ from testing_agent.schemas.generation_candidates import (
     CandidateDispositionRequest,
     CandidateEditRequest,
     CandidateRelationsRunRequest,
-    CandidateUiSourceCheckRequest,
 )
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.services.generation_candidate_commands import CandidateCommands
 from testing_agent.services.generation_candidate_queries import CandidateQueries
 from testing_agent.services.generation_candidate_relations import CandidateRelations
 from testing_agent.services.generation_chain import GenerationChainService
-from testing_agent.services.generation_ui_source_check import UiCandidateSourceCheck
 
 
 async def list_generation_candidates(
@@ -65,25 +63,6 @@ async def get_api_import_record(
 ):
     return success_payload(
         await CandidateQueries(service).api_import_record(requirement_id, import_id, user_id)
-    )
-
-
-async def check_ui_candidate_source(
-    requirement_id: str,
-    stage: str,
-    candidate_id: str,
-    body: CandidateUiSourceCheckRequest,
-    user_id: str = Depends(get_current_user_id),
-    service: GenerationChainService = Depends(get_generation_chain),
-):
-    return success_payload(
-        await UiCandidateSourceCheck(service).check(
-            requirement_id=requirement_id,
-            stage=stage,
-            candidate_id=candidate_id,
-            request=body,
-            actor_id=user_id,
-        )
     )
 
 

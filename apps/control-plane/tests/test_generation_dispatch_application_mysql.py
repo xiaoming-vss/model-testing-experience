@@ -28,6 +28,7 @@ from testing_agent.models import Base
 from testing_agent.models.ai_execution import AiExecution
 from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
+from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.models.function_test_suite import FunctionTestSuite
 from testing_agent.models.generation_candidates import (
@@ -42,6 +43,7 @@ from testing_agent.schemas.generation_candidates import (
     CandidateAdoptRequest,
     CandidateRevisionRequest,
     CandidateRunRequest,
+    UiRecordedRunRequest,
 )
 from testing_agent.services.generation_adoption_application import CandidateAdoptionApplication
 from testing_agent.services.generation_candidate_relations import CandidateRelations
@@ -530,6 +532,15 @@ async def initialize_ui_chain(sessions, files, seeded):
                 created_by_user_id=seeded.actor,
             )
         )
+        session.add(
+            ApiEnvironment(
+                project_id=seeded.project_id,
+                environment_id="ui-env",
+                kind="ui",
+                name="演示",
+                base_url="https://ui.example.test",
+            )
+        )
         session.add(FunctionTestSuite(suite_id="ui-cases", requirement_id="req", name="功能"))
         await session.flush()
         session.add(FunctionTestCase(case_id="ui-case", suite_id="ui-cases", title="功能用例"))
@@ -540,7 +551,8 @@ async def initialize_ui_chain(sessions, files, seeded):
 
 
 def ui_request(profile_candidate_id):
-    return CandidateRunRequest(
+    return UiRecordedRunRequest(
+        environment_id="ui-env",
         connection_id="llm",
         request_id=uuid4(),
         source_repository_id="git-id",
@@ -550,18 +562,16 @@ def ui_request(profile_candidate_id):
 
 
 async def submit_ui(sessions, files, seeded, request, resolve_current):
-    """Dispatch the UI surface stage while ``resolve_current`` resolves the repository."""
+    """Dispatch a UI recording while ``resolve_current`` resolves the repository."""
     async with sessions() as session:
         chain_service = chain_of(session, files)
         chain_service.ui_sources.resolve_current = resolve_current
         chain_service.ui_sources.resolve_binding_access = AsyncMock(
             return_value=RepoGitlabAccess("git-connection", "https://git.example", "test")
         )
-        return await CandidateDispatchApplication(chain_service).run(
+        return await CandidateDispatchApplication(chain_service).record_ui(
             requirement_id="req",
-            kind="ui",
-            stage="ui_surface",
-            request=request,
+            body=request,
             actor_id=seeded.actor,
         )
 

@@ -97,7 +97,7 @@ class AiGenerateImport(Base):
             "被导入内容所属阶段：requirement_review/extracting_text/historical_requ"
             "irement_relations/historical_test_case_verification/requirem"
             "ent_analysis/case_names/detailed_cases/interface_extract/api"
-            "_design/generate/ui_surface/ui_design/ui_yaml/"
+            "_design/generate/ui_yaml/"
             "perf_scenarios/perf_plans/perf_cases"
         ),
     )

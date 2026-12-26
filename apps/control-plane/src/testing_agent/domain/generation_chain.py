@@ -116,12 +116,8 @@ STAGE_DEFINITIONS = {
         ),
     },
     "ui": {
-        "ui_surface": StageDefinition("UI 元素盘点", "uiSurface", continuation="ui_design"),
-        "ui_design": StageDefinition(
-            "UI 用例设计", "uiDesign", ("ui_surface",), continuation="ui_yaml"
-        ),
         "ui_yaml": StageDefinition(
-            "用例 YAML", "resultYaml", ("ui_surface", "ui_design"), final=True, json_artifact=False
+            "UI 录制生成", "resultYaml", (), final=True, json_artifact=False
         ),
     },
 }
@@ -165,12 +161,7 @@ def is_final_stage(kind: str, stage: str) -> bool:
     return rule.final if rule else stage in _AUXILIARY.get(kind, {})
 
 
-def upstream_stages(
-    kind: str, stage: str, *, root_kinds: frozenset[str] = frozenset()
-) -> tuple[str, ...]:
-    """Only a server-frozen recording root can replace the UI design and surface."""
-    if (kind, stage) == ("ui", "ui_yaml") and root_kinds == {"ui_recorded_cases"}:
-        return ()
+def upstream_stages(kind: str, stage: str) -> tuple[str, ...]:
     rule = STAGE_DEFINITIONS.get(kind, {}).get(stage)
     return rule.required if rule else ()
 

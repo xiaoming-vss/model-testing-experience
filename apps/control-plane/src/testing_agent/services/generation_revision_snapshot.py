@@ -38,7 +38,7 @@ def build_revision_snapshot(
 
     The caller must authorize the actor, independently verify all roots and the
     complete candidate closure, freeze the parent, verify and attach the images,
-    and rebind UI credentials before invoking this function.
+    and rebind repository credentials before invoking this function.
     """
     snapshot = deepcopy(candidate.source_snapshot_json)
     if (
@@ -57,8 +57,8 @@ def build_revision_snapshot(
         or not attempt_id
         or not actor_id
         or stage not in STAGE_CONFIG_FIELDS
-        or (kind == "ui" and len(verified_bindings or []) != 1)
-        or (kind not in ("ui", "perf") and verified_bindings)
+        or kind == "ui"
+        or (kind != "perf" and verified_bindings)
     ):
         raise SourceClosureError("source_unknown")
     snapshot.pop("reviewDraft", None)

@@ -410,8 +410,6 @@ async def test_ai_inputs_and_api_metrics_skip_invalid_cases(db):  # noqa: F811
 
     pairs = await AiGenerateTaskRepository(adapter).list_requirement_case_pairs("r", "function")
     assert [case.case_id for case, _suite in pairs] == ["valid"]
-    source_cases = await AiGenerateTaskRepository(adapter).list_ui_source_cases("r")
-    assert [item["caseId"] for item in source_cases] == ["valid"]
     api_case_ids = await SprintDailyMetricsRepository(adapter).list_api_case_ids_by_sprint("s")
     assert api_case_ids == ["api-valid"]
 

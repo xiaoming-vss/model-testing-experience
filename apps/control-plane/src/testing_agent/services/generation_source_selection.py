@@ -89,10 +89,7 @@ async def resolve_run_sources(
     except KeyError as exc:
         raise SourceClosureError("source_unknown") from exc
     required: frozenset[StageKey] = frozenset(
-        (kind_for_stage(name), name)
-        for name in upstream_stages(
-            kind, stage, root_kinds=frozenset(r.resource_kind for r in direct_roots)
-        )
+        (kind_for_stage(name), name) for name in upstream_stages(kind, stage)
     )
     configuration = ("api", API_INTERFACE_CONFIG)
     implicit = frozenset({configuration}) if configured_api else frozenset()

@@ -47,23 +47,16 @@ def candidate_request_signature(
         body.pop("perfRepositoryIds", None)
     if not request.include_perf_reference:
         body.pop("includePerfReference", None)
-    body.pop("uiSurfaceBrowser", None)
-    note = request.recorded.ephemeral_login_note if isinstance(request, RecordedDispatch) else None
-    credentials = (
-        request.ui_surface_browser.secret_payload() if request.ui_surface_browser else None
-    )
-    if note:
-        credentials = {"loginNote": note.get_secret_value()}
-    if credentials:
+    if isinstance(request, RecordedDispatch) and (note := request.recorded.ephemeral_login_note):
         # Bind replays without storing credentials or a bare password hash.
         import hashlib
         import hmac
 
         from testing_agent.core.config import get_settings
 
-        body["uiSurfaceBrowser"] = hmac.new(
+        body["recorded"]["ephemeralLoginNote"] = hmac.new(
             get_settings().integration_key.encode(),
-            json.dumps(credentials, sort_keys=True).encode(),
+            note.get_secret_value().encode(),
             hashlib.sha256,
         ).hexdigest()
     if request.required_current_source is None:
@@ -167,9 +160,7 @@ def build_candidate_input_snapshot(
     root_kind = {
         "requirement_analysis": "requirement_document",
         "api": "api_match_confirmation" if "apiMatchContext" in source else "api_interfaces",
-        "ui": "ui_recorded_cases"
-        if isinstance(request, RecordedDispatch)
-        else "ui_repository_cases",
+        "ui": "ui_recorded_cases",
     }.get(kind)
     if root_kind is not None:
         try:

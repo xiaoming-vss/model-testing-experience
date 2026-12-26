@@ -109,7 +109,7 @@ class AgentPlatformGeneration(AgentGenerationAccess):
             scope = GenerationApplicationScope(self.chain, action="execute")
             parent = await scope.authorize(rid, uid)
             await self.check(gid, parent.project_id, "generation:run")
-            if body.source_repository_id and (kind, stage) != ("ui", "ui_surface"):
+            if kind == "ui" or body.source_repository_id:
                 raise ErrBadRequest()
             await self.repo.rollback()
 
@@ -134,7 +134,6 @@ class AgentPlatformGeneration(AgentGenerationAccess):
                 request=CandidateRunRequest(
                     connection_id=body.connection_id,
                     request_id=body.request_id,
-                    source_repository_id=body.source_repository_id,
                 ),
             )
             if receipt.replayed:

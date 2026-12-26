@@ -29,11 +29,9 @@ from support.requirement_versions import (
     points_artifact,
     scope_artifact,
 )
-from support.ui_generation_fixtures import FIXTURES as UI_FIXTURES
 from support.ui_generation_fixtures import read as ui_fixture
 
 from testing_agent.api.deps_common import get_file_service
-from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.domain.api_interface import path_key
 from testing_agent.domain.historical_test_case_artifacts import (
     VERIFICATION_RUN_RESULT,
@@ -44,6 +42,7 @@ from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_attempt import AiGenerationAttempt
 from testing_agent.models.ai_generation_stage import AiGenerationStage
 from testing_agent.models.api_collection import ApiCollection
+from testing_agent.models.api_environment import ApiEnvironment
 from testing_agent.models.api_interface import ApiInterface
 from testing_agent.models.function_test_case import FunctionTestCase
 from testing_agent.models.function_test_suite import FunctionTestSuite
@@ -78,11 +77,7 @@ from testing_agent.services.requirement_material_source import (
     material_source,
 )
 from testing_agent.services.service_instance import instance_key
-from testing_agent.services.stage_storage.authorization import DirectWorkerAuthority
-from testing_agent.services.stage_storage.payload import worker_payloads
 from testing_agent.services.stage_storage.worker import StageWorkerTransitions
-from testing_agent.services.ui_element import UiElementService
-from testing_agent.services.ui_generation_contracts import validate_ui_output
 from testing_agent.services.ui_generation_source import UiGenerationSourceService
 
 DOCUMENT = b"verified document"
@@ -381,44 +376,6 @@ async def set_slot_token(session, source_candidate_id, token):
     await session.commit()
 
 
-async def set_surface_token(session, candidate_id, token):
-    """Replace the token of a UI surface candidate."""
-    await session.execute(
-        sa.update(AiGenerationCandidate)
-        .where(AiGenerationCandidate.candidate_id == candidate_id)
-        .values(candidate_token=token)
-    )
-    await session.commit()
-
-
-async def set_case_title(session, title):
-    """Edit the function case a UI surface is generated from."""
-    await session.execute(
-        sa.update(FunctionTestCase).where(FunctionTestCase.case_id == "C1").values(title=title)
-    )
-    await session.commit()
-
-
-def project_read_that(workflow, action):
-    """``_project`` replacement that runs ``action`` while the repository is being read."""
-
-    async def resolve(*args):
-        await with_session(workflow.api.app, action)
-        return dict(GITLAB_PROJECT)
-
-    return resolve
-
-
-def head_read_that(workflow, action):
-    """``resolve_latest_commit`` replacement that runs ``action`` while the head is checked."""
-
-    async def resolve(*args):
-        await with_session(workflow.api.app, action)
-        return "commit-b"
-
-    return resolve
-
-
 def requirement_sprint(workflow):
     async def load(session):
         row = await session.scalar(
@@ -623,13 +580,10 @@ async def seed_ui_source(session, workflow):
 
 
 def ui_ready(workflow, monkeypatch):
-    """Everything UI generation needs: adopted cases and profile, a repository and a UI chain.
-
-    Returns the adopted profile candidate and the adoption result.
-    """
+    """Prepare a recording with a pinned frontend repository."""
     adopted_cases(workflow)
     candidate = run_profile(workflow, monkeypatch)["items"][0]
-    _, adoption = adopt_profile(workflow, candidate)
+    adopt_profile(workflow, candidate)
     patch_ui_source(monkeypatch)
     run_in_app(workflow, partial(seed_ui_source, workflow=workflow))
     config = workflow.api.post(
@@ -644,83 +598,22 @@ def ui_ready(workflow, monkeypatch):
         json={"taskId": config.json()["data"]["taskId"]},
     )
     assert initialized.status_code == 200, initialized.text
-    workflow.ui_task_id = config.json()["data"]["taskId"]
     workflow.bases["ui"] = workflow.ui_base
-    return SimpleNamespace(candidate=candidate, adoption=adoption, viewer=add_viewer(workflow))
 
-
-def ui_launch(workflow, stage, **extra):
-    """Run a UI stage as the owner; returns the body and the raw response."""
-    body = {"connectionId": "llm", "requestId": str(uuid4()), **extra}
-    response = workflow.api.post(
-        f"{workflow.ui_base}/stages/{stage}/candidate-run", headers=workflow.headers, json=body
-    )
-    return body, response
-
-
-def ui_complete(workflow, stage, body, response, fixture, *, yaml=False):
-    """Validate ``fixture`` against the run, complete it and return its UI candidate."""
-    if yaml:
-        content = yaml_module.safe_load((UI_FIXTURES / (fixture + ".yaml")).read_text())
-        content[0]["stepsJson"][0].update(locatorType="css", locatorValue="#name")
-        content[0]["stepsJson"][0].pop("missingFields", None)
-        output = yaml_module.safe_dump(content, allow_unicode=True)
-    else:
-        output = json.dumps(ui_fixture(fixture), ensure_ascii=False)
-
-    async def emit(session):
-        attempt = await session.get(AiGenerationAttempt, response.json()["data"]["attemptId"])
-        validate_ui_output(
-            SimpleNamespace(snapshot_json=attempt.input_snapshot_json["source"]), stage, output
-        )
-        await StageWorkerTransitions(session).completed(
-            attempt.stage_id,
-            attempt.id,
-            body["requestId"],
-            content=output,
-            output_format="yaml" if yaml else "json",
-            output_context=None,
+    async def seed_environment(session):
+        session.add(
+            ApiEnvironment(
+                project_id=workflow.pid,
+                environment_id="ui-env",
+                kind="ui",
+                name="演示",
+                base_url="https://ui.example.test",
+            )
         )
         await session.commit()
 
-    run_in_app(workflow, emit)
-    listing = read(workflow, f"{workflow.ui_base}/stages/{stage}/candidates")
-    return next(
-        item
-        for item in listing["items"]
-        if item["currentAttemptId"] == response.json()["data"]["attemptId"]
-    )
-
-
-def ui_surface(workflow, fixture="surface"):
-    """Run the UI surface stage over case ``C1`` and complete it; returns the run."""
-    body, response = ui_launch(
-        workflow, "ui_surface", sourceRepositoryId="frontend", functionCaseIds=["C1"]
-    )
-    assert response.status_code == 200, response.text
-    return SimpleNamespace(
-        body=body,
-        response=response,
-        candidate=ui_complete(workflow, "ui_surface", body, response, fixture),
-    )
-
-
-def surface_detail(workflow, candidate):
-    """Raw detail response of a UI surface candidate."""
-    return workflow.api.get(
-        f"{workflow.ui_base}/stages/ui_surface/candidates/{candidate['candidateId']}",
-        headers=workflow.headers,
-    )
-
-
-def frozen_source(workflow, run):
-    """Frozen ``source`` input of a UI run."""
-
-    async def load(session):
-        attempt = await session.get(AiGenerationAttempt, run.response.json()["data"]["attemptId"])
-        return attempt.input_snapshot_json["source"]
-
-    return run_in_app(workflow, load)
+    run_in_app(workflow, seed_environment)
+    return candidate
 
 
 def attempt_snapshot(workflow, result):
@@ -729,30 +622,6 @@ def attempt_snapshot(workflow, result):
     async def load(session):
         attempt = await session.get(AiGenerationAttempt, result["attemptId"])
         return attempt.input_snapshot_json
-
-    return run_in_app(workflow, load)
-
-
-def worker_snapshot(workflow, run):
-    """What the worker receives for a UI surface run."""
-
-    async def load(session):
-        attempt = await session.get(AiGenerationAttempt, run.response.json()["data"]["attemptId"])
-        task = await session.scalar(
-            sa.select(AiGenerateTask).where(AiGenerateTask.task_id == workflow.ui_task_id)
-        )
-        queue = await session.scalar(
-            sa.select(WorkerTask).where(WorkerTask.task_id == run.body["requestId"])
-        )
-        authority = DirectWorkerAuthority(
-            attempt.stage_id,
-            attempt.id,
-            workflow.user["userId"],
-            task,
-            attempt.input_snapshot_json,
-            None,
-        )
-        return worker_payloads(authority, queue, stage_name="ui_surface", lease_seconds=30)[1]
 
     return run_in_app(workflow, load)
 
@@ -1316,31 +1185,11 @@ def test_the_adopted_profile_feeds_ui_sources_until_it_is_cleared(workflow, monk
     adopted_cases(workflow)
     candidate = run_profile(workflow, monkeypatch)["items"][0]
     request, adoption = adopt_profile(workflow, candidate)
-    patch_ui_source(monkeypatch)
-    check_url = f"/v1/requirements/{workflow.rid}/generation/ui/source-check"
 
     again = workflow.api.post(
         workflow.profile_base + "/current/adopt", headers=workflow.headers, json=request
     )
     options = source_options(workflow)
-    checked = workflow.api.post(
-        check_url,
-        headers=workflow.headers,
-        json={
-            "profileCandidateId": candidate["candidateId"],
-            "repositoryId": "frontend",
-            "pinnedCommit": "commit-a",
-        },
-    )
-    blocked = workflow.api.post(
-        check_url,
-        headers=workflow.headers,
-        json={
-            "profileCandidateId": "old-profile",
-            "repositoryId": "frontend",
-            "pinnedCommit": "commit-a",
-        },
-    )
     cleared = workflow.api.post(
         workflow.profile_base + "/current/clear",
         headers=workflow.headers,
@@ -1355,183 +1204,74 @@ def test_the_adopted_profile_feeds_ui_sources_until_it_is_cleared(workflow, monk
     assert options.json()["data"]["currentProfile"]["candidateId"] == candidate["candidateId"]
     assert options.json()["data"]["currentProfile"]["repositories"][0]["commit"] == "commit-a"
     assert "private.example" not in options.text and "private-connection" not in options.text
-    assert checked.status_code == 200 and checked.json()["data"]["changed"]
-    assert blocked.status_code == 400
     assert cleared.status_code == 200, cleared.text
     assert old_replay.status_code == 200 and old_replay.json()["data"]["replayed"]
     assert read(workflow, workflow.profile_base + "/current")["candidateId"] is None
 
 
-def test_ui_surface_launch_validates_its_profile_repository_and_actor(workflow, monkeypatch):
-    ready = ui_ready(workflow, monkeypatch)
-
-    _, missing_repository = ui_launch(workflow, "ui_surface", functionCaseIds=["C1"])
-    _, stale_profile = ui_launch(
-        workflow,
-        "ui_surface",
-        sourceRepositoryId="frontend",
-        sourceProfileCandidateId="old-profile",
-        functionCaseIds=["C1"],
-    )
-    unauthorized = workflow.api.post(
-        f"{workflow.ui_base}/stages/ui_surface/candidate-run",
-        headers=ready.viewer,
-        json={
-            "connectionId": "llm",
-            "sourceRepositoryId": "frontend",
-            "functionCaseIds": ["C1"],
-        },
-    )
-    monkeypatch.setattr(
-        UiGenerationSourceService,
-        "_project",
-        project_read_that(
-            workflow,
-            partial(
-                set_slot_token,
-                source_candidate_id=ready.candidate["candidateId"],
-                token="changed-during-gitlab-read",
-            ),
-        ),
-    )
-    _, raced = ui_launch(
-        workflow, "ui_surface", sourceRepositoryId="frontend", functionCaseIds=["C1"]
-    )
-
-    assert missing_repository.status_code == 400
-    assert stale_profile.status_code == 400
-    assert stale_profile.json()["data"]["reason"] == "concurrent_change"
-    assert unauthorized.status_code == 403
-    assert raced.status_code == 400 and raced.json()["data"]["reason"] == "concurrent_change"
-
-
-def test_ui_surfaces_freeze_their_sources_replay_and_can_be_revised(workflow, monkeypatch):
-    ready = ui_ready(workflow, monkeypatch)
-    first, second = ui_surface(workflow), ui_surface(workflow)
-    surface_a = first.candidate
-
-    detail = surface_detail(workflow, surface_a)
-    revision_body = {
-        "expectedCandidateToken": surface_a["candidateToken"],
-        "expectedAttemptId": surface_a["currentAttemptId"],
-        "connectionId": "llm",
-        "gitlabConnectionId": "ui-connection",
-        "instruction": "补充错误提示",
-        "requestId": str(uuid4()),
-    }
-    revision = workflow.api.post(
-        f"{workflow.ui_base}/stages/ui_surface/candidates/{surface_a['candidateId']}/revision",
-        headers=workflow.headers,
-        json=revision_body,
-    )
-    revised_surface = ui_complete(workflow, "ui_surface", revision_body, revision, "surface")
-    revised_detail = read(
-        workflow,
-        f"{workflow.ui_base}/stages/ui_surface/candidates/{revised_surface['candidateId']}",
-    )
-    frozen_a = frozen_source(workflow, first)
-    frozen_b = frozen_source(workflow, second)
-    replay = workflow.api.post(
-        f"{workflow.ui_base}/stages/ui_surface/candidate-run",
-        headers=workflow.headers,
-        json=first.body,
-    )
-    worker_input = worker_snapshot(workflow, first)
-
-    assert detail.status_code == 200, detail.text
-    detail_source = detail.json()["data"]["sourceInputs"]
-    assert detail_source["repository"]["profileCandidateId"] == ready.candidate["candidateId"]
-    assert detail_source["repository"]["commit"] == "commit-a"
-    assert detail_source["cases"][0]["caseId"] == "C1"
-    assert "connectionId" not in detail.text and "cloneUrl" not in detail.text
-    assert revision.status_code == 200, revision.text
-    assert revised_surface["derivedFromCandidateId"] == surface_a["candidateId"]
-    assert revised_detail["sourceInputs"]["repository"]["commit"] == "commit-a"
-    assert frozen_a["uiSourceBatchId"] != frozen_b["uiSourceBatchId"]
-    assert frozen_a["sourceRepository"]["commit"] == "commit-a"
-    assert frozen_a["bindings"][0]["connectionId"] == "ui-connection"
-    assert replay.status_code == 200 and replay.json()["data"]["replayed"]
-    assert worker_input["candidateProtocol"] == "single-current/1"
-    assert worker_input["run"]["uiSourceBatchId"] == frozen_a["uiSourceBatchId"]
-    assert worker_input["run"]["functionalCases"][0]["caseId"] == "C1"
-    assert worker_input["run"]["sourceRepository"]["commit"] == "commit-a"
-    assert "candidateInput" not in worker_input["run"]
-
-
-def test_ui_design_validates_its_sources(workflow, monkeypatch):
-    ui_ready(workflow, monkeypatch)
-    first, second = ui_surface(workflow), ui_surface(workflow)
-    surface_a = first.candidate
-    design = {
-        "generationMode": "trial",
-        "sourceSelections": [source(surface_a, "ui", "ui_surface")],
-    }
-
-    monkeypatch.setattr(
-        UiGenerationSourceService,
-        "_project",
-        project_read_that(
-            workflow,
-            partial(
-                set_surface_token,
-                candidate_id=surface_a["candidateId"],
-                token="changed-during-gitlab-read",
-            ),
-        ),
-    )
-    _, changed_source = ui_launch(workflow, "ui_design", **design)
-    monkeypatch.setattr(
-        UiGenerationSourceService, "_project", AsyncMock(return_value=dict(GITLAB_PROJECT))
-    )
-    run_in_app(
-        workflow,
-        partial(
-            set_surface_token,
-            candidate_id=surface_a["candidateId"],
-            token=surface_a["candidateToken"],
-        ),
-    )
-    run_in_app(workflow, partial(set_case_title, title="功能用例已修改"))
-    _, changed_case = ui_launch(workflow, "ui_design", **design)
-    run_in_app(workflow, partial(set_case_title, title="显示记录名称"))
-    design_body, design_run = ui_launch(workflow, "ui_design", **design)
-    design_a = ui_complete(workflow, "ui_design", design_body, design_run, "design")
-    _, mixed = ui_launch(
-        workflow,
-        "ui_yaml",
-        generationMode="trial",
-        sourceSelections=[
-            source(second.candidate, "ui", "ui_surface"),
-            source(design_a, "ui", "ui_design"),
-        ],
-    )
-
-    assert changed_source.status_code == 400
-    assert changed_source.json()["data"]["reason"] == "concurrent_change"
-    assert changed_case.status_code == 400
-    assert changed_case.json()["data"]["reason"] == "source_stale"
-    assert design_run.status_code == 200, design_run.text
-    assert mixed.status_code == 400, mixed.text
-    assert mixed.json()["data"]["reason"] == "source_conflict"
-
-
 def test_ui_candidates_can_be_adopted_and_imported(workflow, monkeypatch):
-    ui_ready(workflow, monkeypatch)
-    surface = ui_surface(workflow)
-    design_body, design_run = ui_launch(
-        workflow,
-        "ui_design",
-        generationMode="trial",
-        sourceSelections=[source(surface.candidate, "ui", "ui_surface")],
+    profile = ui_ready(workflow, monkeypatch)
+    request = {
+        "requestId": str(uuid4()),
+        "connectionId": "llm",
+        "functionCaseIds": ["C1"],
+        "environmentId": "ui-env",
+        "sourceRepositoryId": "frontend",
+        "sourceProfileCandidateId": profile["candidateId"],
+    }
+    yaml_run = workflow.api.post(
+        workflow.ui_base + "/recorded-runs", headers=workflow.headers, json=request
     )
-    design_a = ui_complete(workflow, "ui_design", design_body, design_run, "design")
-    detail_source = surface_detail(workflow, surface.candidate).json()["data"]["sourceInputs"]
+    assert yaml_run.status_code == 200, yaml_run.text
+    item = {
+        "name": "核对记录名称",
+        "stepsJson": [
+            {
+                "orderNo": 1,
+                "stepName": "核对名称",
+                "keyword": "assert_text",
+                "locatorType": "css",
+                "locatorValue": "#name",
+                "operationValue": "甲",
+                "comparator": "eq",
+            }
+        ],
+    }
+    recorded = {
+        "schemaVersion": "ui_recorded_cases/1.0",
+        "environmentId": "ui-env",
+        "writeMode": "read_only",
+        "sourceRepository": {"softwareRepositoryId": "frontend-binding"},
+        "cases": [
+            {
+                **item,
+                "functionCaseId": "C1",
+                "functionCaseTitle": "显示记录名称",
+                "status": "verified",
+                "coverage": "full",
+                "replay": {"status": "success"},
+            }
+        ],
+    }
 
-    adopt(workflow, surface.candidate, "ui", "ui_surface")
-    current = read(workflow, f"{workflow.ui_base}/stages/ui_surface/current")
-    adopt(workflow, design_a, "ui", "ui_design")
-    yaml_body, yaml_run = ui_launch(workflow, "ui_yaml")
-    yaml_candidate = ui_complete(workflow, "ui_yaml", yaml_body, yaml_run, "draft", yaml=True)
+    async def emit(session):
+        attempt = await session.get(AiGenerationAttempt, yaml_run.json()["data"]["attemptId"])
+        await StageWorkerTransitions(session).completed(
+            attempt.stage_id,
+            attempt.id,
+            request["requestId"],
+            content=json.dumps([item]),
+            output_format="yaml",
+            output_context={"uiRecordedCases": recorded},
+        )
+        await session.commit()
+
+    run_in_app(workflow, emit)
+    url = workflow.ui_base + "/stages/ui_yaml"
+    yaml_candidate = read(workflow, url + "/candidates")["items"][0]
+    detail_source = read(workflow, url + "/candidates/" + yaml_candidate["candidateId"])[
+        "sourceInputs"
+    ]
     yaml_token = adopt(workflow, yaml_candidate, "ui", "ui_yaml")
     preview = workflow.api.post(
         f"{workflow.ui_base}/stages/ui_yaml/current/import/preview",
@@ -1570,7 +1310,7 @@ def test_ui_candidates_can_be_adopted_and_imported(workflow, monkeypatch):
         f"{workflow.ui_base}/stages/ui_yaml/current/import", headers=workflow.headers, json=body
     )
 
-    assert yaml_run.status_code == 200, yaml_run.text
+    current = read(workflow, url + "/current")
     assert current["sourceInputs"]["sourceBatchId"] == detail_source["sourceBatchId"]
     assert imported.status_code == 200 and imported.json()["data"]["imported"], imported.text
     assert retry.status_code == 200 and retry.json()["data"]["replayed"], retry.text
@@ -1623,139 +1363,6 @@ def test_ui_candidates_can_be_adopted_and_imported(workflow, monkeypatch):
     updated = read(workflow, detail)
     assert updated["suiteRefs"] == saved["suiteRefs"]
     assert {link["source"] for link in updated["functionLinks"]} == {"manual", "generated"}
-
-
-def test_ui_surface_elements_import_into_the_frozen_repository(workflow, monkeypatch):
-    ready = ui_ready(workflow, monkeypatch)
-    surface = ui_surface(workflow, "surface_import")
-    adopt(workflow, surface.candidate, "ui", "ui_surface")
-    current = read(workflow, f"{workflow.ui_base}/stages/ui_surface/current")
-    url = f"{workflow.ui_base}/stages/ui_surface/current/element-library-import"
-    library_url = "/v1/software-repositories/frontend-binding"
-
-    preview = workflow.api.post(
-        url,
-        headers=workflow.headers,
-        json={"expectedCurrentToken": current["currentToken"], "dryRun": True},
-    )
-    assert preview.status_code == 200, preview.text
-    preview_data = preview.json()["data"]
-    assert preview_data["repository"] == {
-        "softwareRepositoryId": "frontend-binding",
-        "name": "frontend",
-    }
-    assert preview_data["totals"] == {
-        "total": 9,
-        "create": 5,
-        "existing": 0,
-        "skipped": 4,
-        "verified": 3,
-        "pending": 2,
-    }
-    assert [
-        (group["routeTemplate"], group["create"], group["skipped"])
-        for group in preview_data["groups"]
-    ] == [("/records", 3, 3), ("/orders/:id", 2, 0)]
-    assert {item["reason"] for item in preview_data["skippedItems"]} == {
-        "ambiguous",
-        "missing",
-        "parameterized",
-        "no_locator",
-    }
-    assert read(workflow, library_url + "/ui-element-groups")["total"] == 0
-
-    records_only = workflow.api.post(
-        url,
-        headers=workflow.headers,
-        json={
-            "expectedCurrentToken": current["currentToken"],
-            "dryRun": False,
-            "routeTemplates": ["/records"],
-        },
-    )
-    assert records_only.status_code == 200, records_only.text
-    assert records_only.json()["data"]["totals"] == {
-        "total": 6,
-        "create": 3,
-        "existing": 0,
-        "skipped": 3,
-        "verified": 2,
-        "pending": 1,
-    }
-    groups = read(workflow, library_url + "/ui-element-groups")["items"]
-    assert [(group["routeTemplate"], group["elementCount"]) for group in groups] == [
-        ("/records", 3)
-    ]
-    elements = read(workflow, library_url + "/ui-elements", params={"pageSize": 100})["items"]
-    assert {(item["name"], item["verificationStatus"]) for item in elements} == {
-        ("记录名称", "verified"),
-        ("搜索记录", "pending"),
-        ("保存成功", "verified"),
-    }
-
-    retry_preview = workflow.api.post(
-        url,
-        headers=workflow.headers,
-        json={
-            "expectedCurrentToken": current["currentToken"],
-            "dryRun": True,
-            "routeTemplates": ["/records", "/orders/:id"],
-        },
-    )
-    assert retry_preview.status_code == 200, retry_preview.text
-    assert retry_preview.json()["data"]["totals"]["existing"] == 3
-    assert retry_preview.json()["data"]["totals"]["create"] == 2
-
-    remaining = workflow.api.post(
-        url,
-        headers=workflow.headers,
-        json={
-            "expectedCurrentToken": current["currentToken"],
-            "dryRun": False,
-            "routeTemplates": ["/orders/:id"],
-        },
-    )
-    assert remaining.status_code == 200, remaining.text
-    assert remaining.json()["data"]["totals"] == {
-        "total": 2,
-        "create": 2,
-        "existing": 0,
-        "skipped": 0,
-        "verified": 1,
-        "pending": 1,
-    }
-    assert len(remaining.json()["data"]["createdElementIds"]) == 2
-    groups = read(workflow, library_url + "/ui-element-groups")["items"]
-    assert [(group["routeTemplate"], group["elementCount"]) for group in groups] == [
-        ("/orders/:id", 2),
-        ("/records", 3),
-    ]
-
-    stale = workflow.api.post(
-        url,
-        headers=workflow.headers,
-        json={"expectedCurrentToken": "changed-token", "dryRun": True},
-    )
-    refused = workflow.api.post(
-        url,
-        headers=ready.viewer,
-        json={"expectedCurrentToken": current["currentToken"], "dryRun": True},
-    )
-    empty = workflow.api.post(
-        url,
-        headers=workflow.headers,
-        json={"expectedCurrentToken": current["currentToken"], "routeTemplates": []},
-    )
-    unknown = workflow.api.post(
-        url,
-        headers=workflow.headers,
-        json={"expectedCurrentToken": current["currentToken"], "routeTemplates": ["/missing"]},
-    )
-    assert stale.status_code == 400
-    assert stale.json()["data"]["reason"] == "concurrent_change"
-    assert refused.status_code == 403
-    assert empty.status_code == 400
-    assert unknown.status_code == 400
 
 
 def test_adoption_continuation_survives_a_concurrent_replacement(workflow, monkeypatch):
@@ -1822,270 +1429,6 @@ def test_adoption_continuation_survives_a_concurrent_replacement(workflow, monke
         continued_again.json()["data"]["continuationAttemptId"]
         == continuation["continuationAttemptId"]
     )
-
-
-def test_candidate_source_check_detects_commit_and_token_changes(workflow, monkeypatch):
-    ui_ready(workflow, monkeypatch)
-    surface = ui_surface(workflow).candidate
-    url = f"{workflow.ui_base}/stages/ui_surface/candidates/{surface['candidateId']}/source-check"
-    candidate_check = {"expectedCandidateToken": surface["candidateToken"]}
-    _, outsider = account(workflow.api, "profile-outsider")
-
-    checked = workflow.api.post(url, headers=workflow.headers, json=candidate_check)
-    stale = workflow.api.post(
-        url, headers=workflow.headers, json={"expectedCandidateToken": "old-token"}
-    )
-    refused = workflow.api.post(url, headers=outsider, json=candidate_check)
-    monkeypatch.setattr(
-        UiGenerationSourceService,
-        "resolve_latest_commit",
-        head_read_that(
-            workflow,
-            partial(
-                set_surface_token,
-                candidate_id=surface["candidateId"],
-                token="changed-during-head-check",
-            ),
-        ),
-    )
-    raced = workflow.api.post(url, headers=workflow.headers, json=candidate_check)
-
-    assert checked.status_code == 200, checked.text
-    assert checked.json()["data"]["pinnedCommit"] == "commit-a"
-    assert checked.json()["data"]["currentCommit"] == "commit-b"
-    assert checked.json()["data"]["changed"] is True
-    assert stale.status_code == 400 and stale.json()["data"]["reason"] == "concurrent_change"
-    assert refused.status_code == 403
-    assert raced.status_code == 400 and raced.json()["data"]["reason"] == "concurrent_change"
-
-
-def test_ui_surface_uses_functional_cases_and_keeps_credentials_private(workflow, monkeypatch):
-    from testing_agent.core.config import get_settings
-    from testing_agent.services.integration_credentials import IntegrationCredentialCipher
-
-    ui_ready(workflow, monkeypatch)
-
-    async def seed_connection(session):
-        session.add(
-            IntegrationConnection(
-                connection_id="ui-connection",
-                user_id=workflow.user["userId"],
-                project_id=workflow.pid,
-                provider="gitlab",
-                name="gitlab",
-                status="active",
-                base_url="https://gitlab.example.com",
-                secret_json={"token": "test"},
-            )
-        )
-        await session.commit()
-
-    run_in_app(workflow, seed_connection)
-    settings = get_settings()
-    browser = {
-        "url": "https://test-ui.example.test",
-        "loginNote": "账号 test-ui-user，密码 fixture-password-marker，验证码 2468",
-    }
-    body, response = ui_launch(
-        workflow, "ui_surface", sourceRepositoryId="frontend", uiSurfaceBrowser=browser
-    )
-    assert response.status_code == 200, response.text
-    attempt_id = response.json()["data"]["attemptId"]
-    task_id = body["requestId"]
-    internal = f"/internal/ai-worker/tasks/{task_id}"
-    worker_headers = {"X-Worker-Token": settings.worker_key}
-
-    async def claimed(session):
-        attempt = await session.get(AiGenerationAttempt, attempt_id)
-        source = attempt.input_snapshot_json["source"]
-        assert source["functionalCases"][0]["caseId"] == "C1"
-        assert source["uiSurfaceMaterial"]["content"] == material_artifact()
-        assert browser["loginNote"] not in json.dumps(attempt.input_snapshot_json)
-        assert (
-            json.loads(
-                IntegrationCredentialCipher(settings.integration_key).decrypt(
-                    attempt.ui_browser_credentials
-                )
-            )
-            == browser
-        )
-        task = await session.scalar(sa.select(WorkerTask).where(WorkerTask.task_id == task_id))
-        task.status = attempt.status = "running"
-        task.worker_id = "probe"
-        task.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
-        await session.commit()
-        return source["uiSurfaceMaterial"]["candidateId"]
-
-    material_id = run_in_app(workflow, claimed)
-    snapshot = workflow.api.get(internal + "/snapshot", headers=worker_headers)
-    assert snapshot.status_code == 200, snapshot.text
-    snapshot_json = snapshot.json()
-    assert snapshot_json["currentStage"] == "ui_surface"
-    assert snapshot_json["run"]["uiWorkflowVersion"] == "ui_three_stage/1.0"
-    assert snapshot_json["run"]["uiSurfaceMaterial"]["candidateId"]
-    assert snapshot_json["run"]["functionalCases"][0]["caseId"] == "C1"
-    assert snapshot_json["run"]["uiSurfaceBrowserUrl"] == internal + "/ui-surface-browser"
-    assert workflow.api.get(internal + "/ui-surface-browser").status_code in {401, 403}
-    ready = workflow.api.get(internal + "/ui-surface-browser", headers=worker_headers)
-    assert ready.status_code == 200, ready.text
-    assert ready.json() == browser and ready.headers["Cache-Control"] == "no-store"
-    artifact = {
-        "schemaVersion": "ui_test_surface/1.0",
-        "materialCandidateId": material_id,
-        "app": {"framework": "react", "entryRoute": "/projects", "loginRoute": "/login"},
-        "pages": [
-            {
-                "pageId": "page-projects",
-                "route": "/projects",
-                "componentFile": "src/Projects.tsx",
-                "title": "项目列表",
-                "sourceRef": "src/Projects.tsx:10",
-            }
-        ],
-        "containers": [],
-        "controls": [
-            {
-                "controlId": "create-project",
-                "pageId": "page-projects",
-                "containerId": "",
-                "sourceRef": "src/Projects.tsx:20",
-                "controlType": "button",
-                "semanticName": "新建项目",
-                "visibleText": "新建项目",
-                "role": "button",
-                "uniqueness": "unknown",
-                "locatorCandidates": [
-                    {
-                        "locatorType": "css",
-                        "locatorValue": 'button[data-testid="create"]',
-                        "evidenceType": "source",
-                        "confirmed": False,
-                        "sourceRef": "src/Projects.tsx:20",
-                        "reason": "源码声明的 data-testid 唯一",
-                        "context": {"object": None, "state": "项目列表", "scope": "page-projects"},
-                    }
-                ],
-                "verification": {
-                    "status": "confirmed",
-                    "matches": 1,
-                    "tag": "button",
-                    "label": "新建项目",
-                    "locator": {
-                        "locatorType": "css",
-                        "locatorValue": 'button[data-testid="create"]',
-                    },
-                },
-            }
-        ],
-        "feedback": [],
-        "interactions": [],
-        "unknowns": [],
-        "inspectionCoverage": [
-            {
-                "area": "项目列表",
-                "caseIds": ["C1"],
-                "pageIds": ["page-projects"],
-                "componentFiles": ["src/Projects.tsx"],
-                "status": "inspected",
-                "reason": "",
-            }
-        ],
-        "evidenceIssues": [],
-        "runtimeVerification": {
-            "scopes": [
-                {
-                    "scopeId": "page:page-projects",
-                    "pageId": "page-projects",
-                    "containerId": "",
-                    "route": "/projects",
-                    "state": "项目列表",
-                    "reached": True,
-                    "reason": "",
-                    "durationMs": 1200,
-                    "sourceControls": 1,
-                    "confirmed": 1,
-                    "ambiguous": 0,
-                    "missing": 0,
-                    "notChecked": 0,
-                    "runtimeControls": 0,
-                }
-            ],
-            "controls": [],
-            "evidence": {},
-            "summary": {
-                "sourceControls": 1,
-                "confirmed": 1,
-                "ambiguous": 0,
-                "missing": 0,
-                "notChecked": 0,
-                "runtimeControls": 0,
-            },
-        },
-    }
-    progress = workflow.api.patch(
-        internal + "/progress",
-        headers=worker_headers,
-        json={
-            "attemptId": attempt_id,
-            "workerId": "probe",
-            "currentStage": "ui_surface",
-            "stageStatus": "waiting_review",
-            "configJson": {"uiSurface": artifact},
-        },
-    )
-    assert progress.status_code == 204, progress.text
-
-    async def terminal(session):
-        attempt = await session.get(AiGenerationAttempt, attempt_id)
-        assert attempt.status == "success"
-        assert attempt.ui_browser_credentials is None
-        assert json.loads(attempt.output_content) == artifact
-
-    run_in_app(workflow, terminal)
-    current = read(workflow, f"{workflow.ui_base}/stages/ui_surface/current")
-    assert not current.get("candidateId")
-    candidates = read(workflow, f"{workflow.ui_base}/stages/ui_surface/candidates")
-    assert len(candidates["items"]) == 1
-    surface_candidate = candidates["items"][0]
-    assert adopt(workflow, surface_candidate, "ui", "ui_surface")
-    _, design_run = ui_launch(
-        workflow,
-        "ui_design",
-        generationMode="trial",
-        sourceSelections=[source(surface_candidate, "ui", "ui_surface")],
-    )
-    assert design_run.status_code == 200, design_run.text
-
-
-def test_ui_surface_element_import_rolls_back_when_a_later_group_fails(workflow, monkeypatch):
-    ui_ready(workflow, monkeypatch)
-    surface = ui_surface(workflow, "surface_import")
-    adopt(workflow, surface.candidate, "ui", "ui_surface")
-    current = read(workflow, f"{workflow.ui_base}/stages/ui_surface/current")
-    original = UiElementService._new_group
-    calls = 0
-
-    def fail_on_second_group(self, *args, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 2:
-            raise dynamic_error(ErrBadRequest, "模拟元素库写入失败")
-        return original(self, *args, **kwargs)
-
-    monkeypatch.setattr(UiElementService, "_new_group", fail_on_second_group)
-    failed = workflow.api.post(
-        f"{workflow.ui_base}/stages/ui_surface/current/element-library-import",
-        headers=workflow.headers,
-        json={"expectedCurrentToken": current["currentToken"], "dryRun": False},
-    )
-
-    assert failed.status_code == 400
-    assert (
-        read(workflow, "/v1/software-repositories/frontend-binding/ui-element-groups")["total"] == 0
-    )
-
-
-# ---- automatic API matching ----
 
 
 @pytest.fixture
@@ -8564,6 +7907,8 @@ def test_agent_platform_generation_grant_ownership(workflow):
         return w.api.post(stage + "/runs", headers=headers, json=body)
 
     assert run(reader).status_code == 404
+    ui_run = f"/v1/agent/requirements/{w.rid}/generation/ui/stages/ui_yaml/runs"
+    assert w.api.post(ui_run, headers=owner, json=body).status_code == 400
     from testing_agent.services import generation_dispatch_application
 
     revoked = grant("read", "run")

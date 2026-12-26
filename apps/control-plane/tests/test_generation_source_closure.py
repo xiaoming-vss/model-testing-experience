@@ -150,37 +150,27 @@ def test_rejected_source_cross_requirement_and_cycles_do_not_pass():
         resolve(nodes=(cyclic_material, ANALYSIS_A, POINTS_A))
 
 
-def test_ui_sources_must_share_batch():
-    surface = StageSnapshot(
+def test_ui_recording_must_match_the_frozen_batch():
+    root = RootSnapshot("recorded", "ui_recorded_cases", "task", "hash", "batch-a")
+    recording = StageSnapshot(
         "req",
         "ui",
-        "ui_surface",
-        "surface",
-        "surface-s",
-        "surface-h",
+        "ui_yaml",
+        "candidate",
+        "snapshot",
+        "content",
         "basis",
-        root_snapshot_ids=("doc-snapshot",),
-        source_batch_id="batch-a",
-    )
-    design = StageSnapshot(
-        "req",
-        "ui",
-        "ui_design",
-        "design",
-        "design-s",
-        "design-h",
-        "basis",
-        parent_snapshot_ids=("surface-s",),
+        root_snapshot_ids=(root.snapshot_id,),
         source_batch_id="batch-b",
     )
     with pytest.raises(SourceClosureError, match="source_conflict"):
         resolve_source_closure(
             requirement_id="req",
-            selected_snapshot_ids=("surface-s", "design-s"),
-            required_stages=frozenset({surface.key, design.key}),
-            stage_snapshots=(surface, design),
-            root_snapshots=(ROOT,),
-            current_root_hashes={ROOT.key: ROOT.content_hash},
+            selected_snapshot_ids=(recording.snapshot_id,),
+            required_stages=frozenset({recording.key}),
+            stage_snapshots=(recording,),
+            root_snapshots=(root,),
+            current_root_hashes={root.key: root.content_hash},
         )
 
 

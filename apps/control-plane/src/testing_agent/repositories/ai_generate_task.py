@@ -63,23 +63,6 @@ class AiGenerateTaskRepository(ResourceRepository):
     model = AiGenerateTask
     id_column = "task_id"
 
-    async def list_ui_source_cases(
-        self, requirement_id: str, case_ids: list[str] | None = None
-    ) -> list[dict]:
-        query = (
-            select(FunctionTestCase, FunctionTestSuite.name)
-            .join(FunctionTestSuite, FunctionTestCase.suite_id == FunctionTestSuite.suite_id)
-            .where(
-                FunctionTestSuite.requirement_id == requirement_id,
-                FunctionTestCase.invalidated_at.is_(None),
-            )
-            .order_by(FunctionTestSuite.id, FunctionTestCase.order_no, FunctionTestCase.id)
-        )
-        if case_ids is not None:
-            query = query.where(FunctionTestCase.case_id.in_(case_ids))
-        rows = (await self.session.execute(query)).all()
-        return project_ui_source_cases((row[0], row[1]) for row in rows)
-
     async def get_project(self, project_id: str) -> Project | None:
         return await self.session.scalar(select(Project).where(Project.project_id == project_id))
 

@@ -11,12 +11,8 @@ from sqlalchemy import select
 
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
 from testing_agent.domain.generation_source_closure import SourceClosureError
-from testing_agent.domain.requirement_artifacts import validate_artifact
 from testing_agent.models.software_repository import SoftwareRepository
-from testing_agent.repositories.generation_candidate_storage import (
-    candidate_stage_scope,
-    lock_stage_content,
-)
+from testing_agent.repositories.generation_candidate_storage import candidate_stage_scope
 from testing_agent.repositories.generation_root_inputs import lock_ui_repository_cases_source
 from testing_agent.schemas.generation_candidates import (
     CandidateRunRequest,
@@ -36,9 +32,10 @@ from testing_agent.services.generation_document_preparation import (
     lock_prepared_requirement_root,
     prepare_requirement_document,
 )
-from testing_agent.services.generation_ui_candidate_source import read_selected_ui_surface_source
+from testing_agent.services.generation_ui_candidate_source import read_recorded_retry_source
 from testing_agent.services.personal_authorization import require_personal_connection
 from testing_agent.services.repository_profile_current import RepositoryProfileCurrent
+from testing_agent.services.ui_draft_replay import recorded_environment
 
 
 class UiCandidateDispatch:
@@ -71,12 +68,10 @@ class UiCandidateDispatch:
         before_project_lock: Callable[[GenerationParentIdentity], Awaitable[None]] | None = None,
         on_queued: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[str, bool]:
-        if request.ui_surface_browser is not None and stage != "ui_surface":
+        if stage != "ui_yaml" or not isinstance(request, RecordedDispatch):
             raise ErrBadRequest()
-        recorded = request.recorded if isinstance(request, RecordedDispatch) else None
+        recorded = request.recorded
         initial = recorded if isinstance(recorded, UiRecordedRunRequest) else None
-        if self.chain.ui_sources is None and not recorded:
-            raise dynamic_error(ErrBadRequest, "UI 仓库源码解析未配置")
         if request.request_id is None:
             raise ErrBadRequest()
         parent = await self.scope.authorize(requirement_id, actor_id)
@@ -112,31 +107,27 @@ class UiCandidateDispatch:
                 "bindings": [],
                 "sourceRepository": None,
             }
-        elif stage == "ui_surface" or initial:
-            inputs = initial or request
-            if self.chain.ui_sources is None:
-                raise ErrBadRequest()
-            if not inputs.source_repository_id or self.chain.files is None:
-                raise dynamic_error(ErrBadRequest, "请选择当前画像中的前端仓库")
-            if request.function_case_ids is not None and (
-                not request.function_case_ids
-                or len(set(request.function_case_ids)) != len(request.function_case_ids)
+        elif initial:
+            if (
+                self.chain.ui_sources is None
+                or self.chain.files is None
+                or not initial.source_repository_id
             ):
-                raise dynamic_error(ErrBadRequest, "请选择当前需求下至少一条正式功能用例")
+                raise ErrBadRequest()
             reader = RepositoryProfileCurrent(self.chain)
             current_profile = await reader.read(requirement_id=requirement_id, actor_id=actor_id)
             if current_profile is None:
                 raise dynamic_error(ErrBadRequest, "请先采用仓库画像")
-            if inputs.source_profile_candidate_id and (
-                inputs.source_profile_candidate_id != current_profile.candidate_id
+            if initial.source_profile_candidate_id and (
+                initial.source_profile_candidate_id != current_profile.candidate_id
             ):
                 raise SourceClosureError("concurrent_change")
             resolved = await self.chain.ui_sources.resolve_current(
                 current=current_profile,
                 project_id=parent.project_id,
                 user_id=actor_id,
-                repository_id=inputs.source_repository_id,
-                commit_mode=inputs.source_commit_mode,
+                repository_id=initial.source_repository_id,
+                commit_mode=initial.source_commit_mode,
                 gitlab_connection_id=request.gitlab_connection_id,
             )
             await self.session.rollback()
@@ -152,24 +143,15 @@ class UiCandidateDispatch:
                 "sourceProfileSnapshotId": current_profile.snapshot_id,
                 "sourceRepository": resolved.repository,
                 "bindings": [resolved.binding],
-                "uiWorkflowVersion": "ui_three_stage/1.0",
-                "uiSourceBatchId": str(uuid4()),
             }
         else:
-            if (
-                request.refresh_inputs
-                or request.function_case_ids is not None
-                or request.source_repository_id
-                or request.source_profile_candidate_id
-            ):
-                raise ErrBadRequest()
-            selected = await read_selected_ui_surface_source(
+            selected = await read_recorded_retry_source(
                 self.session, requirement_id=requirement_id, request=request
             )
             source = deepcopy(selected.source)
             repository = source.get("sourceRepository")
             bindings = source.get("bindings")
-            if not recorded or repository:
+            if repository:
                 if self.chain.ui_sources is None:
                     raise ErrBadRequest()
                 if (
@@ -216,7 +198,7 @@ class UiCandidateDispatch:
             )
         elif not initial:
             assert selected is not None
-            verified = await read_selected_ui_surface_source(
+            verified = await read_recorded_retry_source(
                 self.session, requirement_id=requirement_id, request=request
             )
             if verified != selected:
@@ -248,8 +230,7 @@ class UiCandidateDispatch:
                 != str(source_repository.get("instanceUrl") or "").rstrip("/").lower()
             ):
                 raise SourceClosureError("concurrent_change")
-            if recorded:
-                source_repository["softwareRepositoryId"] = repository_id
+            source_repository["softwareRepositoryId"] = repository_id
         source.update(
             {
                 "taskId": task.task_id,
@@ -262,65 +243,20 @@ class UiCandidateDispatch:
                 "generationChainManaged": True,
             }
         )
-        if recorded:
-            from testing_agent.services.ui_draft_replay import recorded_environment
-
-            env_id = recorded.environment_id or source["environmentId"]
-            source.update(
-                await recorded_environment(self.session, parent.project_id, actor_id, env_id)
-            )
-            source.update(
-                uiWorkflowVersion="ui_recorded/1.0",
-                writeMode=recorded.write_mode or source["writeMode"],
-                uiSourceBatchId=str(uuid4()),
-                hasLoginNote=bool(recorded.ephemeral_login_note),
-            )
-            if initial:
-                source["functionalCases"] = [{"caseId": key} for key in initial.function_case_ids]
-        if stage == "ui_surface":
-            cases = await self.chain.tasks.list_ui_source_cases(
-                requirement_id, request.function_case_ids
-            )
-            if not cases or (
-                request.function_case_ids is not None
-                and {case["caseId"] for case in cases} != set(request.function_case_ids)
-            ):
-                raise dynamic_error(ErrBadRequest, "请选择当前需求下至少一条正式功能用例")
-            source["functionalCases"] = cases
-        if request.ui_surface_browser is not None:
-            material_scope = await candidate_stage_scope(
-                self.session,
-                requirement_id=requirement_id,
-                kind="requirement_analysis",
-                stage="extracting_text",
-            )
-            slot = (
-                await lock_stage_content(
-                    self.session, chain_id=material_scope[0], stage_id=material_scope[1]
-                )
-                if material_scope
-                else None
-            )
-            if (
-                slot is None
-                or not slot.content
-                or not slot.source_candidate_id
-                or slot.invalidated_at
-            ):
-                raise dynamic_error(ErrBadRequest, "请先采用当前需求的材料整理结果")
-            try:
-                material = validate_artifact(slot.content, "document_extraction")
-            except ValueError:
-                raise dynamic_error(ErrBadRequest, "当前材料整理结果无法读取") from None
-            source["uiSurfaceMaterial"] = {
-                "candidateId": slot.source_candidate_id,
-                "contentToken": slot.content_token,
-                "content": material,
-            }
+        env_id = recorded.environment_id or source["environmentId"]
+        source.update(await recorded_environment(self.session, parent.project_id, actor_id, env_id))
+        source.update(
+            uiWorkflowVersion="ui_recorded/1.0",
+            writeMode=recorded.write_mode or source["writeMode"],
+            uiSourceBatchId=str(uuid4()),
+            hasLoginNote=bool(recorded.ephemeral_login_note),
+        )
+        if initial:
+            source["functionalCases"] = [{"caseId": key} for key in initial.function_case_ids]
         root, cases = await lock_ui_repository_cases_source(
             self.session, task=task, frozen_source=source
         )
-        if recorded and not initial:
+        if not initial:
             originals = {c["caseId"]: c for c in source["functionalCases"]}
             if any(
                 c != originals[c["caseId"]]

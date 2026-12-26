@@ -16,7 +16,6 @@ from testing_agent.core.errors import (
     dynamic_error,
 )
 from testing_agent.core.sid import new_id
-from testing_agent.domain.ui_completion import compile_case
 from testing_agent.domain.ui_coverage import function_case_sync_hash
 from testing_agent.domain.ui_missing_fields import require_complete_ui_steps
 from testing_agent.domain.ui_step_extract import normalize_save_to
@@ -252,10 +251,7 @@ def validate_ui_import_payload(
         field_path = f"cases[{case_index}]"
         if not isinstance(case, dict):
             raise ui_import_error(f"{field_path} 必须是对象")
-        try:
-            case = compile_case(case, complete=True)
-        except ValueError as exc:
-            raise ui_import_error(f"{field_path}: {exc}") from exc
+        case = dict(case)
         metadata = {}
         if library:
             metadata = {

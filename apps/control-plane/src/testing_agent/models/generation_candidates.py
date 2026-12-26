@@ -144,7 +144,7 @@ class AiGenerationStageContent(Base):
             "当前内容所属阶段类型：requirement_review/extracting_text/historical_req"
             "uirement_relations/historical_test_case_verification/require"
             "ment_analysis/case_names/detailed_cases/interface_extract/ap"
-            "i_design/generate/ui_surface/ui_design/ui_yaml/"
+            "i_design/generate/ui_yaml/"
             "perf_scenarios/perf_plans/perf_cases"
         ),
     )
