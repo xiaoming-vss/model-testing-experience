@@ -18,7 +18,7 @@ _clients: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, float], R
 )
 
 
-def _notification_client(url: str, timeout: float) -> Redis:
+def notification_client(url: str, timeout: float) -> Redis:
     """Reuse a per-event-loop connection pool without sharing clients across loops."""
     loop = asyncio.get_running_loop()
     clients = _clients.setdefault(loop, {})
@@ -26,6 +26,9 @@ def _notification_client(url: str, timeout: float) -> Redis:
     if key not in clients:
         clients[key] = Redis.from_url(url, socket_connect_timeout=1, socket_timeout=timeout)
     return clients[key]
+
+
+_notification_client = notification_client
 
 
 async def close_notification_clients() -> None:

@@ -158,7 +158,7 @@ mtx generation progress --attempt "$ATTEMPT_ID" --site "$MTX_SITE" --profile pla
 mtx generation wait --attempt "$ATTEMPT_ID" --timeout 120 --site "$MTX_SITE" --profile platform
 ```
 
-只在用户要求取消时运行 `mtx generation cancel --attempt "$ATTEMPT_ID" --site "$MTX_SITE" --profile platform`。同一账号换用另一授权也无法接管。取消不会撤回已经发生的模型费用。任务只生成一个阶段的候选，缺少上游依据时停止。UI 的 ui_surface 可传 --repository，接口清单自动捕获仍需在平台操作。
+只在用户要求取消时运行 `mtx generation cancel --attempt "$ATTEMPT_ID" --site "$MTX_SITE" --profile platform`。同一账号换用另一授权也无法接管。取消不会撤回已经发生的模型费用。任务只生成一个阶段的候选，缺少上游依据时停止。[UI 录制生成](../control-plane/ui-recorded-generation.md)可在 Studio 选择用例和测试环境，接口清单自动捕获仍需在平台操作。
 
 ## 外部 Agent 生成功能链候选
 

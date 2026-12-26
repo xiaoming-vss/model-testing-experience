@@ -15,7 +15,12 @@ from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.repositories.auxiliary_execution import lock_or_create_stage
 from testing_agent.repositories.generation_candidate_storage import candidate_stage_scope
 from testing_agent.repositories.generation_current_chain import ensure_empty_slot
-from testing_agent.schemas.generation_candidates import CandidateRunRequest
+from testing_agent.schemas.generation_candidates import (
+    CandidateRunRequest,
+    RecordedDispatch,
+    UiRecordedRetryRequest,
+    UiRecordedRunRequest,
+)
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.services.api_interface_config import ApiInterfaceConfig
 from testing_agent.services.api_interface_config_source import (
@@ -100,6 +105,29 @@ class CandidateDispatchApplication:
         if replay is None:
             return None
         return CandidateRunReceipt(str(request.request_id), replay.attempt.id, True)
+
+    async def record_ui(
+        self,
+        requirement_id: str,
+        body: UiRecordedRunRequest | UiRecordedRetryRequest,
+        actor_id: str,
+        candidate_id: str | None = None,
+    ) -> CandidateRunReceipt:
+        command = RecordedDispatch(
+            recorded=body,
+            retry_candidate_id=candidate_id,
+            request_id=body.request_id,
+            connection_id=body.connection_id,
+            instruction=body.instruction,
+            gitlab_connection_id=body.gitlab_connection_id,
+        )
+        return await self.run(
+            requirement_id=requirement_id,
+            kind="ui",
+            stage="ui_yaml",
+            request=command,
+            actor_id=actor_id,
+        )
 
     async def run(
         self,

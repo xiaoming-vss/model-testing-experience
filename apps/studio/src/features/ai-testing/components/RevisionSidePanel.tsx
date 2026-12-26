@@ -1,6 +1,6 @@
 import { Button, Input } from 'antd'
 import { PictureOutlined } from '@ant-design/icons'
-import { useExecutionConfig, type GitlabAuthMode } from '../hooks/useExecutionConfig'
+import { useExecutionConfig } from '../hooks/useExecutionConfig'
 import { ExecutionConfigSection } from './ExecutionConfigSection'
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -17,7 +17,6 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 const IMAGE_TYPES = ['image/png', 'image/jpeg']
 export type RevisionSidePanelProps = {
   candidateId?: string
-  gitlabMode?: GitlabAuthMode
   footerContainer?: HTMLElement | null
   rail?: boolean
   projectId?: string
@@ -27,13 +26,13 @@ export type RevisionSidePanelProps = {
   attachments?: RevisionAttachment[]
   onAddAttachment?: (attachment: RevisionAttachment) => void
   onRemoveAttachment?: (fileId: string) => void
-  onSubmit: (result: { connectionId: string; gitlabConnectionId?: string }) => void
+  onSubmit: (result: { connectionId: string }) => void
   onCancel: () => void
   loading: boolean
 }
 
-export function RevisionSidePanel({ footerContainer, rail, projectId, candidateId, gitlabMode, value, onChange, attachments, onAddAttachment, onRemoveAttachment, onSubmit, onCancel, loading }: RevisionSidePanelProps) {
-  const execConfig = useExecutionConfig({ projectId, enabled: true, gitlabMode })
+export function RevisionSidePanel({ footerContainer, rail, projectId, candidateId, value, onChange, attachments, onAddAttachment, onRemoveAttachment, onSubmit, onCancel, loading }: RevisionSidePanelProps) {
+  const execConfig = useExecutionConfig({ projectId, enabled: true })
   const [uploading, setUploading] = useState(0)
   const [questionIndex, setQuestionIndex] = useState(0)
   const draft = parseQuestionRevisionDraft(value)
@@ -51,8 +50,8 @@ export function RevisionSidePanel({ footerContainer, rail, projectId, candidateI
     <Button disabled={loading} onClick={onCancel}>取消优化</Button>
     <ProjectActionButton action="execute" projectId={projectId} type="primary" loading={loading} disabled={busy || Boolean(reason)}
       onClick={() => {
-        const { connectionId, gitlabConnectionId } = execConfig.getResult()
-        onSubmit({ connectionId, gitlabConnectionId })
+        const { connectionId } = execConfig.getResult()
+        onSubmit({ connectionId })
       }}>提交优化</ProjectActionButton>
   </div>
 

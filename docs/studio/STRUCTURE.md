@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：studio maintainers
-- 最近复核：2026-11-27
+- 最近复核：2026-12-26
 - 复核周期：每季度
 - 适用范围：`apps/studio/` 代码组织与结构规则
 - 变更/废弃：按[规范变更检查清单](../agents/domain.md#规范变更检查清单)执行；影响跨项目契约时先记录 ADR 并通知消费方。
@@ -121,7 +121,6 @@ shared/       通用能力：无业务语义的工具、组件、请求封装、
 | `src/shared/styles/indigo-amber-light-tokens.css` | 上述语义 token 及侧栏局部别名 | 浅色交互强调使用清爽蓝（`#2563c9`），链接悬停加深为 `#1d4fa5`；主按钮使用浅蓝底（`#e8f1ff`）、蓝字（`#24578f`）和浅蓝描边，琥珀只保留状态语义（警告/待处理、P1、update 图标）；浅蓝灰导航与页面背景、白色内容面；所有赋值以 `:root:not([data-theme='dark'])` 限定，只覆盖既有颜色角色 |
 | `src/shared/styles/chart-tokens.css` | `--editor-*` | CodeMirror 的表面、选区、光标及 JSON/YAML 语法高亮，由 `index.css` 引入 |
 | `src/shared/styles/chart-tokens.css` | `--chart-*`、`--graph-*` | 图表序列、坐标轴、提示框、关系图连线/缩略图及树图导出配色，由 `index.css` 引入 |
-| `src/shared/styles/ui-stage-visual-tokens.css` | `--uisv-*` | UI 三阶段可视化只读视图的色板（工作台表面、表格、缺失字段与暗色适配），由 `index.css` 引入；feature CSS 只消费，不另写裸色值 |
 | `src/app/styles/shell.css` 的 `:root` 块 | `--tp-*`、`--mac-*` | 工作台基础与 macOS 外壳 |
 | `src/app/styles/buttons.css` | `--button-*` | 按钮调色板（全站唯一按钮皮肤） |
 | `src/shared/styles/surface-tokens.css` | `--srf-*` | 列表页共用的表面与色盘 |
@@ -154,7 +153,7 @@ TS/TSX 的配色检查同样接入 `check:theme`：通过 TypeScript AST 扫描�
 | 应用 / 接口库工作区 | `features/interface-library/styles/interface-library.module.css` + `interface-detail.module.css`；列表/树、详情、编辑器与导入流程布局在组件 utility |
 | 测试单 | `features/test-orders/styles/test-order-workspace.module.css`；列表、工作台骨架、图谱页壳/查看器、判定区与可视化布局在页面/组件 utility |
 | API 测试 | `features/api-automation/styles/api-detail-shell.module.css` + `api-detail-rules.module.css`；列表、详情两栏、顶栏、用例行、请求面板与后置操作布局在页面与组件 utility |
-| UI 测试 | `features/ui-automation/styles/ui-suite.module.css` + `ui-detail-shell.module.css`；右栏卡片原语在 `shared/components/RunCard.tsx` |
+| UI 测试 | `features/ui-automation/styles/ui-suite.module.css` + `ui-detail-shell.module.css`；用例调试分栏由 `UiDebugResultPane` 编排 |
 | 性能测试 | 复用 `tp-*` 与 `shared/components/EntityCard.tsx` 内置卡片 utility；新样式使用 Tailwind utility，不新增页面级全局 CSS |
 | TestingPage 外壳 | 无独立 Module；标签外壳、pane 与子页高度链由 `app/pages/TestingPage.tsx` 的 Tailwind utility 负责 |
 
@@ -307,81 +306,17 @@ JSON 编辑器玻璃外壳；规则/表单/卡片的尺寸与底色改为组件�
 
 ### UI 测试集详情页（`ui-detail-shell.module.css` / `ui-suite.module.css`）
 
-UI 测试列表点测试集名称进来的页面按设计稿重做：顶栏（返回 / 面包屑 + 测试集 / 需求（未关联时省略） / 迭代（可选） + 环境选择 + 保存；
-测试集流程另带就绪结论、上次运行、运行记录、导入用例与运行测试集，步骤流程改为当前用例信息（启用状态、步骤数）与调试运行）+ 两栏（左：测试集流程画布，或步骤流程画布 + 用例信息条与步骤编辑器；
-右：执行回放 / 执行日志 / 运行变量）。顶栏、板面、步骤配置表单的 Ant Design 深层规则与 React Flow 节点/连线/光束集中在
-`ui-detail-shell.module.css`；右栏卡片原语在 `shared/components/RunCard.tsx`；测试集抽屉与步骤编辑器的 Ant Design 表单规则在
-`ui-suite.module.css`；两个 Module 的 `.scope` 都挂在 `UiTestSuiteCasePage` 根节点。页面结构同样按职责切：
-`UiSuiteDetailToolbar`、`UiExecutionFlow`、`UiRunInspector`（内含 `UiRunReplayStage` / `UiRunConsoleCard`）各自负责一段，
-页面只留编排、查询与变更。右栏的纯展示数据在 `utils/detailRunView.ts`。
+测试集详情由 `UiTestSuiteCasePage` 编排。顶栏提供环境选择、引用用例、运行记录和运行测试集。
+`UiSuiteCaseQueue` 管理引用顺序和选择，`UiSuiteCaseInspector` 展示所选用例的「步骤编辑」和「调试结果」两个页签。
+编辑表单在切换页签时保持挂载，`ui-detail-shell.module.css` 的 `.scope [hidden]` 负责隐藏暂时不可见的 flex 面板。
+步骤字段显隐与折叠摘要由 `utils/stepRowView.ts` 推导，`UiStepEditor` 负责渲染，表单皮肤在 `ui-suite.module.css`。
 
-- **板面必须显式压平**：这条路由不在 `.testing-page` 里（实测 `document.querySelector('.testing-page')` 为 null），
-  因此板面显式追加 `workbench-panel-flat`，由 `shell-header.css` 的
-  `.app-shell-macos .workbench-panel.workbench-panel-flat` 统一清零边框、圆角、背景、阴影与 backdrop，
-  不再需要页面 Module 自己写 `.scope` + `!important` 覆盖。
-  判据：板面应是 `background: rgba(0,0,0,0)`、`box-shadow: none`、`border-width: 0`
-  （它本来是半透明白 + 投影，肉眼不容易发现）。
-- **用例管理收进流程画布**：不再有「用例管理」下拉/顺序弹层。测试集流程画布始终显示用例卡片，点击卡片进入步骤画布，
-  拖拽卡片调整执行顺序；用例删除在用例信息条的「更多操作」。每个流程末尾由 `UiExecutionFlow` 渲染一张虚线
-  「+ 添加用例 / + 添加步骤」卡片（虚拟节点，不进入执行顺序）：添加用例先产生未保存草稿卡片并进入该用例画布，
-  保存后才创建；添加步骤直接追加步骤并选中，内容在右侧「步骤配置」填写，侧栏不再提供添加按钮。
-- **设计稿控制条上的三个工作区页签（步骤编排 / 回放快照 / 执行控制台）已按用户要求去掉**：工作区只有一种排布
-  （左步骤编排 + 右回放与控制台），三张卡片恒定显示，`UiStudioView` / `uiStudioViewOptions` / `ui-wb-cols--*` /
-  `ui-wb-ribbon-view*` 一并删除。`ui-detail-shell.module.css` 里的 `.scope [hidden] { display: none }`
-  留着，服务对象是步骤卡片的展开/收起：步骤卡片 body 现在是 flex 容器，作者样式压得过
-  UA 的 `[hidden]`（antd 的 reset 也带同效规则，这条让折叠不依赖三方 reset）。
-- **工作区在一个屏内，两栏齐高**：`.ui-wb-cols` 是 `align-items: stretch` 的网格，行高取板上剩余高度（板面本身是
-  有高度的滚动容器），两栏因此等高、整页不随内容变长。内容超出这一屏时由各面板内部滚动消化：左栏是步骤列表
-  （`.ui-wb-pipeline > .ui-test-case-step-list`），右栏是执行控制台日志（`.ui-wb-console-log`）。
-- **右栏卡片的高度分配**（踩过的坑写在这里，改这一层时逐条对）：回放按 16:9 定高、空间不够时先收它；
-  关键帧单行定高；执行控制台吃掉剩余高度、日志是其中的弹性区。**卡片下限必须写在右栏的 flex 槽上
-  （`ui-inspector-run` / `ui-inspector-step-host`），不能写在卡片上**——槽才是右栏的 flex 项，写在卡片上会被槽的
-  `min-height: 0` 压过去，卡片被压到 0 而内容整片溢出。
-  指标区是 `flex: 0 0 auto` 的页脚，任何高度下都留在卡片里——用户报的「底部指标区被压」就是右栏比一屏高、
-  页脚被顶到视口外；三张卡片都到下限后仍放不下（矮屏）时右栏整体滚动，卡片保持完整。
-- 首版写成 `align-items: start` 时左栏只有内容那么高，下面留一大片空白。
-- **`.ui-test-case-form` 的旧规则已删**：它带着 `padding: 16px 24px 0` 与 `height: 100%; overflow: hidden`，
-  那是「表单本身是编辑器面板里的滚动容器」时代的产物。留着会让左栏两张卡片被内推 24px、比右栏窄，两栏的卡片边缘
-  对不齐。现在表单只是左栏的排布容器，`flex-auto flex min-h-0 flex-col gap-3` utility 写在 `UiTestSuiteCasePage` 上。
-- 控制条左侧那一组的子项（下拉 / 计数 / 前后切换 / 顺序 / 新建）加起来接近 560px，所以它的 `flex-basis` 也取 560px：
-  空间不够时让右侧那组换行，而不是让左组子项溢出画到右边那组上面（实测过：`flex: 1 1 420px` 时右组的内容被
-  「新建用例」整块盖住，`elementFromPoint` 命中的是按钮，而这类遮挡在 jsdom 的布局盲区里看不见）。
-- 步骤行的 PASS / FAIL 徽标来自最近一次调试运行的步骤结果（按 `orderNo` 对齐，索引由 `indexUiRunStepResultsByOrder`
-  建，重复序号保留第一条），文案由 `formatUiStepResultBadge` 统一给出；没有运行记录时不编造结论，未设置关键字的步骤显示
-  「草稿」。行首的拖拽手柄只是把「整行可拖」画出来，不是新的交互。步骤行的字段显隐与折叠摘要由
-  `utils/stepRowView.ts` 推导（`UiStepEditor` 只渲染），这份推导有 `stepRowView.test.ts` 单独钉住。
-- 左栏根节点上的 `ui-suite-case-editor-panel` 作为业务钩子保留；阶段 29 后布局全部由组件 utility 负责，
-  不再有 Module 选择器依赖它。随之删除的是分栏拖拽（`UiTestPanelSplitter`、
-  `utils/uiTestPanelResize.ts`）与 `detailView.ts` 里三个编辑器高度常量，
-  以及 `ui-test-case-toolbar` / `ui-test-case-secondary-meta` / `ui-suite-case-empty-list` 等只属于旧结构的规则
-  （旧 `ui-automation/styles/index.css` 已迁入 `ui-suite.module.css`，旧 `api-automation/styles/detail.css`
-  已删除）。
+「独立调试运行」进入「调试结果」。`UiDebugResultPane` 顶部的 `UiDebugRunStrip` 展示运行状态、通过步数、视口和截图策略，
+下方左侧为 `UiDebugReplayStage`，右侧为 `UiDebugSideInspector`（执行日志、运行变量、运行快照）。视口宽度小于 1100px 时改为上下排列。
+截图按原比例适配舞台。日志行与回放时间轴共用步骤索引，数据由 `utils/detailRunView.ts` 按步骤序号整理。
+切换运行时重置选择。失败或出错的运行首次收到异常步骤时自动定位，后续刷新保留手动选择。
 
-**设计稿里没实现的部分**：
-
-| 设计稿元素 | 原因 |
-| --- | --- |
-| 自动化录屏回放（视频播放器、进度时间、倍速、下载） | 平台只产出逐步截图，没有录屏文件。同一块位置放的是「执行回放」：浏览器外壳显示运行时 URL，舞台显示当前步骤截图，滑轨按步骤打点，可点打点或前后按钮切换 |
-| 关键帧快照的「Visual Diff: 0.00%」与「基线一致」 | 没有视觉基线比对，改为「N / M 步有截图」与截图策略，脚注写明没有录屏文件。缩略图角标 `#序号 0.3s` 保留，耗时是**真实**的：相对本次运行第一步开始时间的偏移（`formatUiElapsedTime`）。这一条是**单行横向滚动**（一屏 4 张，与设计稿一致）：截图多时它不能长高，否则会把下面的执行控制台顶出视口。 |
-| 控制台右下角的 FCP / 网络请求数 / 内存占用 | 运行记录里没有这些指标，换成真实存在的运行耗时、通过步骤数、失败步骤数 |
-| 控制台的 Filter | 按设计稿做主了，但范围就是日志里真实存在的 `info` / `wait` / `assert` / `error` 四种级别（外加「全部」）；汇总行不受过滤影响，过滤后看不到结论会让控制台读起来少一截 |
-| 回放舞台死守 16:9 | 舞台按 16:9 定高（设计稿的主视觉），但上限是 `min(40vh, 480px)`：又矮又宽的窗口下它会先收一点，把空间让给日志，而不是把控制台整块挤出视野 |
-| 顶栏的「单步调试 (F10)」 | 平台没有逐步单步执行模式，同位置保留对当前用例发起调试运行的「调试运行」 |
-| 控制条上的「运行环境: Chrome 122 (Headless)」 | Playwright 版本在前端拿不到（见 UI 测试列表页那一节），改为测试集的执行模式、视口、慢放与步骤超时 |
-| 步骤行的「插入前置公共模板」 | 没有公共模板接口；「批量启用/禁用」保留为「全部启用 / 全部禁用」 |
-| 用例信息条上的「前置通过率: 100%」 | 用例没有前置通过与率的模型，第二行只留真实的步骤数 |
-| 顶栏副标题里的「当前项目 / 当前迭代 / 测试阶段」 | 这三段面包屑原属工作台外壳；页面路径只写测试集 / 需求 / 迭代，迭代从测试集关联需求推导，不读取全局状态 |
-| 路径末端的版本色块 `v1.0.0` | 测试集没有版本字段；路径只到迭代 |
-| 序列化编号 `CASE-##` 之外的用例版本 | 用例没有版本字段 |
-
-`UiTestSuiteCasePage.test.tsx` 依赖的钩子：`.ui-wb-toolbar`（测试集流程含「运行记录 (N)」「导入用例」「运行测试集」，步骤流程隐藏这三个测试集级动作、只留「调试运行」）、
-`.ui-wb-ribbon`（「选择用例」「N 个用例」、运行环境文案；`role="tab"` 的视图页签已删除，改这一页时不要加回来）、`.ui-wb-case-meta`（序号与
-「包含 N 个步骤」）、`.ui-wb-pipeline`、`.ui-wb-order-panel` 与 `.ui-wb-order-item.selected`、
-`.ui-wb-replay`（`.ui-wb-replay-overlay`、`AUT DONE`）、`.ui-wb-strip`（角标形如 `#1 0.0s`）、
-`.ui-wb-console`（逐步骤日志与汇总行、`过滤` 按钮与级别菜单），
-以及用例名称输入框的 `aria-label="用例名称"`、「前一个用例 / 后一个用例」两个 `aria-label`。非空用例列表时
-「新建用例」按钮的 `aria-label` 是「新建 UI测试用例」（空态里那个按钮的可及名仍是「新建用例」），
-`UiTestSuiteCasePage.test.tsx` 按前者点击。改这一页时逐条保留。
+`UiTestSuiteCasePage.test.tsx` 按「测试集用例工作区」定位顶层页签，并通过日志行、步骤标题和 `aria-current` 验证双向联动。
 
 ### 测试单执行工作台（`test-order-workspace.module.css`）
 

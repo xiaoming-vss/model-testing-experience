@@ -60,13 +60,6 @@ _MATERIAL_STAGES = {
 
 def _material_content(kind: str, stage: str, snapshot: object) -> str | None:
     """Expose only the frozen material of the stages listed in ``_MATERIAL_STAGES``."""
-    if (kind, stage) == ("ui", "ui_surface") and isinstance(snapshot, dict):
-        import json
-
-        value = (snapshot.get("source") or {}).get("uiSurfaceMaterial")
-        if not isinstance(value, dict) or value.get("content") is None:
-            return None
-        return json.dumps(value["content"], ensure_ascii=False)
     if stage not in _MATERIAL_STAGES.get(kind, frozenset()):
         return None
     source = snapshot.get("source") if isinstance(snapshot, dict) else None
@@ -293,6 +286,11 @@ class CandidateQueries:
                 ),
                 "content": candidate.content,
                 "format": candidate.format,
+                "ui_recorded_cases": (
+                    (candidate.source_snapshot_json or {}).get("config") or {}
+                ).get("uiRecordedCases")
+                if stage == "ui_yaml"
+                else None,
                 "source_inputs": _ui_source(kind, candidate.source_snapshot_json),
                 "material_content": _material_content(kind, stage, candidate.source_snapshot_json),
                 "source_trace": _source_trace(candidate.source_manifest_json),
@@ -365,6 +363,11 @@ class CandidateQueries:
             ]
             if stage == "perf_cases"
             else [],
+            ui_recorded_cases=((slot.source_snapshot_json or {}).get("config") or {}).get(
+                "uiRecordedCases"
+            )
+            if stage == "ui_yaml"
+            else None,
             source_inputs=_ui_source(kind, slot.source_snapshot_json),
             material_content=_material_content(kind, stage, slot.source_snapshot_json),
             source_trace=trace,

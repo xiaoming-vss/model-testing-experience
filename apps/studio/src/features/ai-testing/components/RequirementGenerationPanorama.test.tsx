@@ -24,7 +24,7 @@ vi.mock('../api/requirementDesign.api', () => ({
 
 vi.mock('../api/generationChain.api', () => ({
   generationChainApi: {
-    overview: vi.fn(), chain: vi.fn(), uiSourceOptions: vi.fn(), uiSourceCheck: vi.fn(),
+    overview: vi.fn(), chain: vi.fn(), uiSourceOptions: vi.fn(),
   },
 }))
 vi.mock('../api/repositoryProfile.api', () => ({
@@ -61,21 +61,15 @@ afterAll(() => { document.removeEventListener('mousedown', stopFlowDragInJsdom, 
 afterEach(() => { cleanup(); clients.forEach(client => client.clear()); clients.length = 0; vi.clearAllMocks() })
 
 function chain(): GenerationChain {
-  return {
-    kind: 'ui', label: 'UI 测试', configured: true, taskId: 'task', runId: 'run',
-    active: false, busy: false, sourceChanged: false, pendingCandidateCount: 1,
-    stages: [
-      {
-        stage: 'ui_surface', label: 'UI 元素盘点', order: 0, state: 'approved', upstreamStages: [],
-      },
-      {
-        stage: 'ui_design', continuationStage: 'ui_yaml', label: 'UI 用例设计', order: 1, state: 'draft', upstreamStages: ['ui_surface'],
-      },
-      {
-        stage: 'ui_yaml', label: '用例 YAML', order: 2, state: 'not_started', upstreamStages: ['ui_surface', 'ui_design'],
-      },
-    ],
-  }
+  return chainWith('ui', 'UI 测试', [draftStage('ui_yaml', 'UI 录制生成', 0)])
+}
+
+function apiDesignChain(): GenerationChain {
+  return chainWith('api', 'API 测试', [
+    { ...draftStage('interface_extract', '接口配置提取', 0), state: 'approved' },
+    { ...draftStage('api_design', '接口用例设计', 1, ['interface_extract']), continuationStage: 'generate' },
+    { ...draftStage('generate', 'API 用例生成', 2, ['interface_extract', 'api_design']), state: 'not_started' },
+  ])
 }
 
 const emptyChain = (kind: 'requirement_analysis' | 'function' | 'api', label: string): GenerationChain => ({
@@ -112,9 +106,6 @@ function mount(documentPreview?: import('react').ReactNode, onReadingNodeChange?
 beforeEach(() => {
   vi.spyOn(interfaceConfigApi, 'current').mockResolvedValue({ capabilities: { unifiedEnabled: false, matchEnabled: false } } as never)
   vi.mocked(generationChainApi.uiSourceOptions).mockResolvedValue(sourceOptions())
-  vi.mocked(generationChainApi.uiSourceCheck).mockResolvedValue({
-    pinnedCommit: 'a1b2c3d4', currentCommit: 'a1b2c3d4', branch: 'main', changed: false,
-  })
   vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
     const path = new URL(String(input), 'http://localhost').pathname
     // 需求级软件仓库绑定必须返回仓库绑定结构；落到默认用例行会让 branch 读取崩溃。
@@ -130,18 +121,19 @@ beforeEach(() => {
   vi.spyOn(api, 'getLlmConnections').mockResolvedValue(Object.assign([{ connectionId: 'llm', name: '本人模型', status: 'active' as const, provider: 'openai', baseUrl: 'https://example.test', authType: 'api_key', account: '', hasAccessToken: true, modelId: 'model' }], { items: [{ connectionId: 'llm', name: '本人模型', status: 'active' as const, provider: 'openai', baseUrl: 'https://example.test', authType: 'api_key', account: '', hasAccessToken: true, modelId: 'model' }], total: 1 }))
 })
 
-it('候选模式在画布显示当前内容和候选摘要', async () => {
-  const base = chain()
-  const data = { ...base, candidateMode: true, stages: base.stages.map(stage => ({
-    ...stage, blockedReason: '',
-  })) }
+it.each([
+  ['approved', '已采用', '已有当前采用内容'],
+  ['draft', '有候选', '已有候选内容'],
+] as const)('录制阶段在画布显示 %s 摘要', async (state, label, summary) => {
+  const data = chain()
+  data.candidateMode = true
+  data.stages[0].state = state
   vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [data] })
   vi.mocked(generationChainApi.chain).mockResolvedValue(data)
   vi.mocked(repositoryProfileApi.getRepositoryProfileTasks).mockResolvedValue([] as never)
   const profiles = vi.spyOn(profileCandidatesApi, 'list').mockResolvedValue({ items: [], total: 0 } as never)
   mount()
-  expect(within(await screen.findByRole('button', { name: 'UI 元素盘点 · 已采用' })).getByText('已有当前采用内容')).toBeInTheDocument()
-  expect(within(screen.getByRole('button', { name: 'UI 用例设计 · 有候选' })).getByText('已有候选内容')).toBeInTheDocument()
+  expect(within(await screen.findByRole('button', { name: 'UI 录制生成 · ' + label })).getByText(summary)).toBeInTheDocument()
   profiles.mockRestore()
 })
 
@@ -157,10 +149,10 @@ it('单击阶段在画布内打开候选和当前内容', async () => {
   const detail = vi.spyOn(generationCandidatesApi, 'detail').mockResolvedValue({ ...item, content: '候选正文', format: 'text' } as never)
   mount()
   const user = userEvent.setup()
-  const card = await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' })
+  const card = await screen.findByRole('button', { name: 'UI 录制生成 · 有候选' })
   await user.click(card)
   expect(card).toHaveAttribute('aria-pressed', 'true')
-  const dialog = await screen.findByRole('dialog', { name: 'UI 用例设计 · 候选与当前内容' })
+  const dialog = await screen.findByRole('dialog', { name: 'UI 录制生成 · 候选与当前内容' })
   expect(dialog).toHaveAttribute('aria-modal', 'false')
   expect(dialog.closest('.gc-canvas-stage')).not.toBeNull()
   expect(screen.getByRole('complementary', { name: '阶段详情' })).toBeVisible()
@@ -170,7 +162,7 @@ it('单击阶段在画布内打开候选和当前内容', async () => {
   // 候选切换沿用旧版本选择的位置，正文不再保留常驻候选左栏。
   expect(within(dialog).queryByRole('region', { name: '候选列表' })).not.toBeInTheDocument()
   await user.click(await within(inspector).findByRole('button', { name: /候选 candidat/ }))
-  await waitFor(() => expect(detail).toHaveBeenCalledWith('req', 'ui', 'ui_design', 'candidate-1'))
+  await waitFor(() => expect(detail).toHaveBeenCalledWith('req', 'ui', 'ui_yaml', 'candidate-1'))
   profiles.mockRestore(); current.mockRestore(); list.mockRestore(); detail.mockRestore()
 })
 
@@ -180,7 +172,7 @@ it('阶段侧栏渲染到页面级独立容器，不放进画布大容器', asyn
   try {
     mount(undefined, undefined, host)
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' }))
+    await user.click(await screen.findByRole('button', { name: 'UI 录制生成 · 有候选' }))
     const inspector = await screen.findByRole('complementary', { name: '阶段详情' })
     expect(host.contains(inspector)).toBe(true)
     expect(inspector.closest('.gc-canvas-workspace')).toBeNull()
@@ -194,7 +186,7 @@ it('阅读时可收起和展开侧栏，保留当前阶段及阅读内容', asyn
   try {
     mount(undefined, undefined, host)
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' }))
+    await user.click(await screen.findByRole('button', { name: 'UI 录制生成 · 有候选' }))
     const inspector = await screen.findByRole('complementary', { name: '阶段详情' })
     const toggle = screen.getByRole('button', { name: '收起阶段详情' })
     expect(toggle).toHaveAttribute('aria-controls', inspector.id)
@@ -206,7 +198,7 @@ it('阅读时可收起和展开侧栏，保留当前阶段及阅读内容', asyn
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '展开阶段详情' }))
     expect(screen.getByRole('button', { name: '收起阶段详情' })).toHaveAttribute('aria-expanded', 'true')
-    expect(within(inspector).getByRole('heading', { name: 'UI 用例设计' })).toBeInTheDocument()
+    expect(within(inspector).getByRole('heading', { name: 'UI 录制生成' })).toBeInTheDocument()
     expect(within(inspector).queryByRole('button', { name: '返回流程' })).not.toBeInTheDocument()
   } finally { host.remove() }
 })
@@ -215,7 +207,7 @@ it('执行失败且 Worker 未返回原因时仍展示失败详情和运行信�
   const failed = chain()
   failed.candidateMode = true
   failed.stages[0] = {
-    stage: 'ui_surface', label: 'UI 元素盘点', order: 0, state: 'failed',
+    stage: 'ui_yaml', label: 'UI 录制生成', order: 0, state: 'failed',
     upstreamStages: [],
     errorMessage: '', failureRunId: 'failed-run-1234', failedAt: '2026-11-03T10:11:48Z',
   }
@@ -229,13 +221,13 @@ it('执行失败且 Worker 未返回原因时仍展示失败详情和运行信�
   const candidates = vi.spyOn(generationCandidatesApi, 'list').mockResolvedValue({ items: [], total: 0 } as never)
   mount()
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'UI 元素盘点 · 执行失败' }))
+  await user.click(await screen.findByRole('button', { name: 'UI 录制生成 · 执行失败' }))
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
   expect(within(inspector).getByRole('heading', { name: '失败详情' })).toBeInTheDocument()
   expect(within(inspector).getByText('阶段执行失败，Worker 未返回具体原因')).toBeInTheDocument()
   expect(within(inspector).getByText(/failed-run-1234/)).toBeInTheDocument()
   expect(within(inspector).getByText(/失败时间/)).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'UI 元素盘点 · 执行失败' }))
+  await user.click(screen.getByRole('button', { name: 'UI 录制生成 · 执行失败' }))
   expect(await screen.findAllByText('阶段执行失败，Worker 未返回具体原因')).toHaveLength(2)
   profiles.mockRestore(); current.mockRestore(); candidates.mockRestore()
 })
@@ -249,8 +241,8 @@ it('执行失败且 Worker 未返回原因时仍展示失败详情和运行信�
 
 
 
-async function openUiCandidateWorkspace() {
-  const data = { ...chain(), candidateMode: true }
+async function openApiCandidateWorkspace() {
+  const data = { ...apiDesignChain(), candidateMode: true }
   const candidate = { candidateId: 'candidate-1', snapshotId: 'snapshot', candidateToken: 'token', currentAttemptId: 'attempt', disposition: 'available', generationMode: 'current', createdAt: '2026-11-20T10:00:00Z', isCurrent: false }
   vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [data] })
   vi.mocked(generationChainApi.chain).mockResolvedValue(data)
@@ -262,7 +254,7 @@ async function openUiCandidateWorkspace() {
   const edit = vi.spyOn(generationCandidatesApi, 'edit').mockResolvedValue({} as never)
   mount()
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' }))
+  await user.click(await screen.findByRole('button', { name: '接口用例设计 · 有候选' }))
   await user.click(await screen.findByRole('button', { name: /候选 candidat/ }))
   await user.click(await screen.findByRole('button', { name: '编辑' }))
   const editor = await screen.findByRole('textbox', { name: '候选内容' })
@@ -272,9 +264,9 @@ async function openUiCandidateWorkspace() {
 }
 
 it('整页候选编辑通过候选接口保存', async () => {
-  const { user, edit, restore } = await openUiCandidateWorkspace()
+  const { user, edit, restore } = await openApiCandidateWorkspace()
   await user.click(screen.getByRole('button', { name: '保存候选' }))
-  await waitFor(() => expect(edit).toHaveBeenCalledWith('req', 'ui', 'ui_design', 'candidate-1', expect.objectContaining({ expectedAttemptId: 'attempt', content: expect.stringContaining('x') })))
+  await waitFor(() => expect(edit).toHaveBeenCalledWith('req', 'api', 'api_design', 'candidate-1', expect.objectContaining({ expectedAttemptId: 'attempt', content: expect.stringContaining('x') })))
   restore()
 })
 
@@ -283,7 +275,7 @@ it('候选有未保存修改时阻止切换和浏览器后退', async () => {
   window.history.replaceState({ ...previousState, idx: 3 }, '')
   const go = vi.spyOn(window.history, 'go').mockImplementation(() => undefined)
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-  const { user, restore } = await openUiCandidateWorkspace()
+  const { user, restore } = await openApiCandidateWorkspace()
   expect(canNavigateAway()).toBe(false)
   expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
   await user.click(screen.getByRole('button', { name: '查看当前内容' }))
@@ -297,7 +289,7 @@ it('候选有未保存修改时阻止切换和浏览器后退', async () => {
 it('单击打开阅读区，返回后收起详情栏', async () => {
   const leave = mount()
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' }))
+  await user.click(await screen.findByRole('button', { name: 'UI 录制生成 · 有候选' }))
   expect(await screen.findByRole('dialog')).toBeInTheDocument()
   leave()
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -307,7 +299,7 @@ it('单击打开阅读区，返回后收起详情栏', async () => {
 it('返回时等待阅读区收回后恢复原画布', async () => {
   const leave = mount()
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' }))
+  await user.click(await screen.findByRole('button', { name: 'UI 录制生成 · 有候选' }))
   const reader = await screen.findByRole('dialog')
   const animation = { onfinish: null as (() => void) | null, cancel: vi.fn() }
   const animate = vi.fn(() => animation)
@@ -318,13 +310,13 @@ it('返回时等待阅读区收回后恢复原画布', async () => {
   expect(reader.closest('.gc-canvas-stage')?.querySelector('.gc-canvas-map')).toHaveAttribute('inert')
   act(() => { animation.onfinish?.() })
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-  expect(screen.getByRole('button', { name: 'UI 用例设计 · 有候选' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'UI 录制生成 · 有候选' })).toBeVisible()
 })
 
 it('键盘 Enter 直接打开阶段', async () => {
   mount()
   const user = userEvent.setup()
-  const stage = await screen.findByRole('button', { name: 'UI 元素盘点 · 已采用' })
+  const stage = await screen.findByRole('button', { name: 'UI 录制生成 · 有候选' })
   stage.focus()
   await user.keyboard('{Enter}')
   expect(await screen.findByRole('dialog')).toBeInTheDocument()
@@ -333,7 +325,7 @@ it('键盘 Enter 直接打开阶段', async () => {
 it('选择 UI 测试分组显示生成摘要，阶段卡片只显示阶段信息', async () => {
   mount()
   const user = userEvent.setup()
-  const stage = await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' })
+  const stage = await screen.findByRole('button', { name: 'UI 录制生成 · 有候选' })
   await user.click(stage)
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
   expect(within(inspector).queryByRole('region', { name: 'UI 测试生成摘要' })).not.toBeInTheDocument()
@@ -354,49 +346,27 @@ it('选择 UI 测试分组显示生成摘要，阶段卡片只显示阶段信息
   expect(within(inspector).getByRole('region', { name: 'UI 测试生成摘要' })).toBeInTheDocument()
 })
 
-it('UI 分组按需读取源码摘要并提供候选工作区入口', async () => {
-  vi.mocked(generationChainApi.chain).mockResolvedValue({
-    ...chain(),
-    sourceInputs: {
-      sourceKind: 'repository',
-      repository: {
-        repositoryId: 'old', pathWithNamespace: 'team/previous', branch: 'main',
-        commit: 'previous123', commitMode: 'profile', profileCandidateId: 'profile-v1',
-        resolvedAt: '2026-11-09T10:00:00Z',
-      },
-      cases: [{ caseId: 'c1', title: '转换成功' }],
-    },
-  })
+it('UI 分组按需读取可选仓库，不读取旧版本的来源', async () => {
   mount()
   const user = userEvent.setup()
-  await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' })
+  await screen.findByRole('button', { name: 'UI 录制生成 · 有候选' })
   expect(generationChainApi.uiSourceOptions).not.toHaveBeenCalled()
   expect(generationChainApi.chain).not.toHaveBeenCalledWith('req', 'ui')
   await user.click(screen.getByRole('button', { name: '选择UI 测试分组' }))
   await waitFor(() => expect(generationChainApi.uiSourceOptions).toHaveBeenCalledWith('req'))
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
-  expect(await within(inspector).findByText('team/previous')).toBeInTheDocument()
-  expect(within(inspector).getByText('1 条')).toBeInTheDocument()
+  expect(await within(inspector).findByText('team/web')).toBeInTheDocument()
+  expect(generationChainApi.chain).not.toHaveBeenCalledWith('req', 'ui')
   expect(within(inspector).queryByRole('group', { name: '选择仓库画像版本' })).not.toBeInTheDocument()
-  expect(within(inspector).getByRole('button', { name: '打开候选工作区' })).toBeInTheDocument()
+  expect(within(inspector).getByRole('button', { name: '打开录制生成工作区' })).toBeInTheDocument()
 })
 
-it('UI 测试分组与功能测试使用相同大小', async () => {
-  const functional = { ...emptyChain('function', '功能测试'), configured: true, taskId: 'function-task' }
-  functional.stages = [
-    { stage: 'requirement_analysis', label: '测试范围风险分析', order: 0, state: 'not_started', upstreamStages: [] },
-    { stage: 'case_names', label: '测试点', order: 1, state: 'not_started', upstreamStages: [] },
-    { stage: 'detailed_cases', label: '完整用例', order: 2, state: 'not_started', upstreamStages: [] },
-  ]
-  vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [functional, chain()] })
-  vi.mocked(generationChainApi.chain).mockResolvedValue(chain())
+it('单阶段 UI 测试使用紧凑分组', async () => {
   mount()
-  await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' })
-  const node = (id: string) => document.querySelector<HTMLElement>(`[data-id="${id}"]`)!
-  const ui = node('group:ui')
-  const functionalGroup = node('group:function')
-  expect(ui.style.width).toBe(functionalGroup.style.width)
-  expect(ui.style.height).toBe(functionalGroup.style.height)
+  await screen.findByRole('button', { name: 'UI 录制生成 · 有候选' })
+  const ui = document.querySelector<HTMLElement>('[data-id="group:ui"]')!
+  expect(ui.style.width).toBe('206px')
+  expect(ui.style.height).toBe('144px')
 })
 
 it('以可选依赖虚线连接历史用例核验与完整用例', async () => {
@@ -451,14 +421,15 @@ it('UI 阶段详情缺少候选链时回到分组来源，不写入旧配置', a
   vi.mocked(generationChainApi.chain).mockResolvedValue(missing)
   mount()
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' }))
-  await user.click(await screen.findByRole('button', { name: '查看生成来源' }))
-  expect(await screen.findByRole('button', { name: '打开候选工作区' })).toBeVisible()
+  await user.click(await screen.findByRole('button', { name: 'UI 录制生成 · 有候选' }))
+  await user.click(await screen.findByRole('button', { name: '查看录制设置' }))
+  expect(await screen.findByRole('button', { name: '打开录制生成工作区' })).toBeVisible()
   expect(await screen.findByRole('button', { name: /开始UI 测试/ })).toBeVisible()
   expect(requirementDesignApi.configure).not.toHaveBeenCalled()
 })
 
-it('未配置 UI 时先创建候选链，再打开候选工作区', async () => {
+it('未配置 UI 时先创建候选链，再打开录制生成工作区', async () => {
+  vi.mocked(generationChainApi.uiSourceOptions).mockResolvedValue({ currentProfile: null })
   const unconfigured = { ...chain(), configured: false, taskId: undefined, runId: undefined, stages: [], pendingCandidateCount: 0 }
   const configured = { ...chain(), candidateMode: true, taskId: 'ui-task', runId: undefined }
   let ready = false
@@ -475,15 +446,15 @@ it('未配置 UI 时先创建候选链，再打开候选工作区', async () => 
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: /开始UI 测试/ }))
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
-  await user.click(within(inspector).getByRole('button', { name: '打开候选工作区' }))
+  await user.click(within(inspector).getByRole('button', { name: '打开录制生成工作区' }))
   await waitFor(() => expect(requirementDesignApi.configure).toHaveBeenCalledTimes(1))
-  await user.click(within(inspector).getByRole('button', { name: '打开候选工作区' }))
+  await user.click(within(inspector).getByRole('button', { name: '打开录制生成工作区' }))
   await waitFor(() => expect(requirementDesignApi.configure).toHaveBeenCalledTimes(2))
   const requests = vi.mocked(requirementDesignApi.configure).mock.calls
   expect(requests[0][2]).toEqual(requests[1][2])
   expect(requests[0][2]).toEqual({ requestId: expect.any(String), newConfiguration: false })
   expect(requests[0].slice(0, 2)).toEqual(['req', 'ui'])
-  await waitFor(() => expect(generationCandidatesApi.current).toHaveBeenCalledWith('req', 'ui', 'ui_surface'))
+  await waitFor(() => expect(generationCandidatesApi.current).toHaveBeenCalledWith('req', 'ui', 'ui_yaml'))
   profileList.mockRestore()
   current.mockRestore()
   candidates.mockRestore()
@@ -700,7 +671,7 @@ function draftStage(stage: string, label: string, order: number, upstreamStages:
 function chainWith(kind: GenerationChain['kind'], label: string, stages: GenerationChainStage[]): GenerationChain {
   return {
     kind, label, configured: true, taskId: `task-${kind}`, runId: `run-${kind}`,
-    active: false, busy: false, sourceChanged: false, pendingCandidateCount: stages.length, stages,
+    active: false, busy: false, pendingCandidateCount: stages.length, stages,
   }
 }
 
@@ -913,7 +884,7 @@ it('完整用例还没有运行记录时不显示用例图谱节点', async () =
 
 it('画布不再显示缩放按钮、比例和适应画布入口', async () => {
   mount()
-  await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' })
+  await screen.findByRole('button', { name: 'UI 录制生成 · 有候选' })
   expect(screen.queryByRole('group', { name: '画布缩放' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '放大画布' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '缩小画布' })).not.toBeInTheDocument()
@@ -921,17 +892,8 @@ it('画布不再显示缩放按钮、比例和适应画布入口', async () => {
   expect(screen.queryByRole('group', { name: '筛选生成链' })).not.toBeInTheDocument()
 })
 
-it('API 三阶段与功能、UI 测试共用交错布局', async () => {
-  const apiChain: GenerationChain = {
-    ...emptyChain('api', 'API 测试'),
-    configured: true,
-    pendingCandidateCount: 1,
-    stages: [
-      { stage: 'interface_extract', label: '接口配置提取', order: 0, state: 'approved', upstreamStages: [] },
-      draftStage('api_design', '接口用例设计', 1, ['interface_extract']),
-      { stage: 'generate', label: 'API 用例生成', order: 2, state: 'not_started', upstreamStages: ['interface_extract', 'api_design'] },
-    ],
-  }
+it('API 三阶段使用交错布局', async () => {
+  const apiChain = apiDesignChain()
   vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [apiChain] })
   vi.mocked(generationChainApi.chain).mockResolvedValue(apiChain)
   mount()
@@ -949,11 +911,12 @@ it('API 与 UI 都从仓库画像出线，初始分组不重叠', async () => {
     chains: [analysis, emptyChain('function', '功能测试'), emptyChain('api', 'API 测试'), chain()],
   })
   mount()
-  await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' })
+  await screen.findByRole('button', { name: 'UI 录制生成 · 有候选' })
   await waitFor(() => {
     expect(document.querySelector('[aria-label="Edge from requirement_analysis:extracting_text to group:api"]')).not.toBeInTheDocument()
     expect(document.querySelector('[aria-label="Edge from profile to group:api"]')).toBeInTheDocument()
-    expect(document.querySelector('[aria-label="Edge from profile to ui:ui_surface"]')).toBeInTheDocument()
+    const source = document.querySelector('[aria-label="Edge from profile to ui:ui_yaml"]')
+    expect(source).toHaveTextContent('可选输入 · 前端仓库源码')
   })
   const api = document.querySelector<HTMLElement>('[data-id="group:api"]')!
   const ui = document.querySelector<HTMLElement>('[data-id="group:ui"]')!
@@ -971,7 +934,7 @@ it('API 与 UI 都从仓库画像出线，初始分组不重叠', async () => {
 it('运行中节点显示状态且保留已采用内容', async () => {
   const data = chain()
   data.candidateMode = true
-  data.stages = data.stages.map(stage => stage.stage === 'ui_design' ? { ...stage, state: 'running' } : stage)
+  data.stages = data.stages.map(stage => stage.stage === 'ui_yaml' ? { ...stage, state: 'running' } : stage)
   data.active = data.busy = true
   vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [data] })
   vi.mocked(generationChainApi.chain).mockResolvedValue(data)
@@ -980,42 +943,42 @@ it('运行中节点显示状态且保留已采用内容', async () => {
   const current = vi.spyOn(generationCandidatesApi, 'current').mockResolvedValue({ candidateId: 'old', currentToken: 'token', content: 'name: 原内容', format: 'yaml', active: true } as never)
   const list = vi.spyOn(generationCandidatesApi, 'list').mockResolvedValue({ items: [], total: 0 } as never)
   mount()
-  const running = await screen.findByRole('button', { name: 'UI 用例设计 · 运行中' })
+  const running = await screen.findByRole('button', { name: 'UI 录制生成 · 运行中' })
   expect(running).toHaveClass('is-running')
   expect(running).toHaveAttribute('aria-busy', 'true')
   await userEvent.setup().click(running)
-  const reading = await screen.findByRole('dialog', { name: 'UI 用例设计 · 候选与当前内容' })
+  const reading = await screen.findByRole('dialog', { name: 'UI 录制生成 · 候选与当前内容' })
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
   expect(within(inspector).getAllByText('生成中')).toHaveLength(2)
   expect(within(inspector).getByText('本次运行 · 完成后显示为候选')).toBeInTheDocument()
-  expect(within(inspector).getByRole('button', { name: '生成新版本' })).toBeDisabled()
-  await userEvent.setup().click(within(inspector).getByRole('radio', { name: 'YAML' }).closest('label')!)
+  expect(within(reading).getByRole('button', { name: '录制式 UI 用例生成' })).toBeDisabled()
+  expect(within(inspector).queryByRole('button', { name: '生成新版本' })).toBeNull()
   expect(within(reading).getByRole('textbox', { name: '当前内容' })).toHaveTextContent('原内容')
   profiles.mockRestore(); current.mockRestore(); list.mockRestore()
 })
 
 
 it('运行光束只到紧邻下游，运行结束后恢复普通连线', async () => {
-  const data = chain()
+  const data = apiDesignChain()
   data.stages = data.stages.map((stage, index) => index === 0 ? { ...stage, state: 'running' } : stage)
   vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [data] })
   vi.mocked(generationChainApi.chain).mockResolvedValue(data)
   mount()
-  await screen.findByRole('button', { name: 'UI 元素盘点 · 运行中' })
-  await waitFor(() => expect(document.querySelector('[data-testid="rf__edge-ui:1"] .gc-flow-edge-output')).not.toBeNull())
-  await waitFor(() => expect(document.querySelector('[data-id="ui:ui_design"] .gc-flow-stage')).toHaveClass('is-beam-hit'), { timeout: 2500 })
-  expect(document.querySelector('[data-testid="rf__edge-ui:2"] .gc-flow-edge-output')).toBeNull()
-  expect(document.querySelector('[data-testid="rf__edge-ui:2"] .gc-flow-edge-stream')).not.toBeNull()
+  await screen.findByRole('button', { name: '接口配置提取 · 运行中' })
+  await waitFor(() => expect(document.querySelector('[data-testid="rf__edge-api:1"] .gc-flow-edge-output')).not.toBeNull())
+  await waitFor(() => expect(document.querySelector('[data-id="api:api_design"] .gc-flow-stage')).toHaveClass('is-beam-hit'), { timeout: 2500 })
+  expect(document.querySelector('[data-testid="rf__edge-api:2"] .gc-flow-edge-output')).toBeNull()
+  expect(document.querySelector('[data-testid="rf__edge-api:2"] .gc-flow-edge-stream')).not.toBeNull()
   const completed = { ...data, stages: data.stages.map((stage, index) => index === 0 ? { ...stage, state: 'approved' as const } : stage) }
   vi.mocked(generationChainApi.overview).mockResolvedValue({ chains: [completed] })
   vi.mocked(generationChainApi.chain).mockResolvedValue(completed)
   await act(async () => { await clients.at(-1)!.invalidateQueries({ queryKey: ['generationChain', 'req'] }) })
   await waitFor(() => expect(document.querySelector('.gc-flow-edge-output')).toBeNull())
-  expect(document.querySelector('[data-testid="rf__edge-ui:1"] .gc-flow-edge-stream')).not.toBeNull()
+  expect(document.querySelector('[data-testid="rf__edge-api:1"] .gc-flow-edge-stream')).not.toBeNull()
 })
 
 it('后续阶段运行时仍可采用前序候选', async () => {
-  const running = chain()
+  const running = apiDesignChain()
   running.candidateMode = true
   running.active = true
   running.busy = true
@@ -1032,15 +995,15 @@ it('后续阶段运行时仍可采用前序候选', async () => {
   const adopt = vi.spyOn(generationCandidatesApi, 'adopt').mockResolvedValue({ requestId: 'req', candidateId: 'candidate-1', contentToken: 'next', replayed: false })
   mount()
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' }))
-  await screen.findByRole('dialog', { name: 'UI 用例设计 · 候选与当前内容' })
+  await user.click(await screen.findByRole('button', { name: '接口用例设计 · 有候选' }))
+  await screen.findByRole('dialog', { name: '接口用例设计 · 候选与当前内容' })
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
   await user.click(await within(inspector).findByRole('button', { name: /候选 candidat/ }))
   await user.click(await within(inspector).findByRole('button', { name: '更多操作' }))
   expect(await screen.findByRole('menuitem', { name: '采用并生成下一阶段' })).toBeEnabled()
   await user.keyboard('{Escape}')
   await user.click(within(inspector).getByRole('button', { name: '采用' }))
-  await waitFor(() => expect(adopt).toHaveBeenCalledWith('req', 'ui', 'ui_design', expect.objectContaining({ candidateId: 'candidate-1', expectedAttemptId: 'attempt' })))
+  await waitFor(() => expect(adopt).toHaveBeenCalledWith('req', 'api', 'api_design', expect.objectContaining({ candidateId: 'candidate-1', expectedAttemptId: 'attempt' })))
   profiles.mockRestore(); current.mockRestore(); list.mockRestore(); detail.mockRestore(); check.mockRestore(); adopt.mockRestore()
 })
 
@@ -1098,7 +1061,7 @@ it('隐藏期间延迟尺寸通知，返回流程后已测量节点仍可见', a
   try {
     const leave = mount()
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'UI 用例设计 · 有候选' }))
+    await user.click(await screen.findByRole('button', { name: 'UI 录制生成 · 有候选' }))
     await screen.findByRole('dialog')
     leave()
     await waitFor(() => {

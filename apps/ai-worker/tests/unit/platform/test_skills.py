@@ -136,7 +136,7 @@ class SkillTests(unittest.TestCase):
             task_type="ui_case_generate",
             checkpoint_enabled=True,
             current_stage="ui_yaml",
-            metadata={"uiWorkflowVersion": "ui_three_stage/1.0"},
+            metadata={"uiWorkflowVersion": "ui_recorded/1.0"},
         )
 
     def test_fresh_download_replaces_removed_files_and_preserves_other_task(self):
@@ -155,7 +155,7 @@ class SkillTests(unittest.TestCase):
             client.get_signed_file_bytes.return_value = data
             prepare = SkillPreparer(client, config, "worker")
             prepare(task)
-            skill = resolve_task_workspace(config, task) / "skills" / "mtx-generate-ui-test-case"
+            skill = resolve_task_workspace(config, task) / "skills" / "mtx-record-ui-test-case"
             self.assertEqual((skill / "SKILL.md").read_bytes(), data)
             (skill / "old.txt").write_text("old")
             other = task.model_copy(update={"task_id": "other"})

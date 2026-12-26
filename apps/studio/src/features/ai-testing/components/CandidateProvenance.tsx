@@ -19,7 +19,7 @@ export function SourceTraceCard({ sourceTrace, stage, kind, selectedIsCurrent, d
     <span className="gc-candidate-source-prefix">基于</span>
     {sourceTrace?.length ? sourceTrace.map(item => <span key={`${item.chainKind}:${item.stage}`} className="gc-trace-chip" title={`${stageLabel(item.stage)} · ${item.sourceKind === 'current' ? '当前采用内容' : '候选'} ${item.candidateId}`}>
       {stageLabel(item.stage)}<b>{item.sourceKind === 'current' ? '当前' : '候选'} {item.candidateId.slice(0, 8)}</b>
-    </span>) : stage.upstreamStages.length ? (!selectedIsCurrent && detailPending ? <span className="gc-trace-chip">读取来源…</span> : <span className="gc-trace-chip is-danger">来源信息不完整</span>) : <span className="gc-trace-chip">{kind === 'api' ? '接口库接口' : kind === 'ui' ? '源码输入' : '需求材料'}</span>}
+    </span>) : stage.upstreamStages.length ? (!selectedIsCurrent && detailPending ? <span className="gc-trace-chip">读取来源…</span> : <span className="gc-trace-chip is-danger">来源信息不完整</span>) : <span className="gc-trace-chip">{kind === 'api' ? '接口库接口' : kind === 'ui' ? '功能用例' : '需求材料'}</span>}
     <span className="gc-candidate-source-prefix">产出</span>
   </div>
 }
@@ -55,16 +55,17 @@ export function CandidateImportDock({ kind, allImported, loading, onOpenImport, 
   allImported: boolean
   loading: boolean
   onOpenImport: () => void
-  generate: DockGenerateConfig
+  generate?: DockGenerateConfig
   extra?: ReactNode
 }) {
   const importHint = `${kind === 'function' ? '按模块归入功能测试集' : kind === 'ui' ? '导入项目 UI 用例库' : '导入到所选正式目标'}；先预览同名冲突，确认后写入正式用例库。`
-  const tooltip = `${generationTooltipText(generate.trialAvailable)} ${importHint}`
+  const generationHint = generate ? generationTooltipText(generate.trialAvailable) : '录制结果采用后可导入。'
+  const tooltip = `${generationHint} ${importHint}`
   return <section className="gc-candidate-dock" aria-label="导入正式用例">
     <DockHintBar text={allImported ? '该版本全部用例已导入' : '生成先入候选 · 导入先预览冲突'}
-      tooltip={allImported ? generationTooltipText(generate.trialAvailable) : tooltip} />
+      tooltip={allImported ? generationHint : tooltip} />
     <div className="gc-candidate-primary-row">
-      <DockCompactGenerateButton generate={generate} />
+      {generate && <DockCompactGenerateButton generate={generate} />}
       {!allImported && <Button className="gc-candidate-primary" type="primary" loading={loading} onClick={onOpenImport}>预览并导入</Button>}
     </div>
     {extra}
@@ -116,7 +117,7 @@ export function CandidateEvidenceCard({ sourceTrace, stage, kind, selectedIsCurr
 }) {
   const sourceLabel = sourceTrace?.length
     ? sourceTrace.map(item => stageLabel(item.stage)).join(' · ')
-    : stage.upstreamStages.length ? '上游候选' : kind === 'api' ? '接口库' : kind === 'ui' ? '源码仓库' : '需求材料'
+    : stage.upstreamStages.length ? '上游候选' : kind === 'api' ? '接口库' : kind === 'ui' ? '功能用例与 UI 环境' : '需求材料'
   const generationLabel = selectedIsCurrent
     ? current?.candidateId ? '当前采用内容' : '—'
     : candidate?.generationMode === 'trial' ? '候选试生成'

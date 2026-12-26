@@ -39,7 +39,6 @@
 .scope :global(.gc-candidate-source-prefix) { flex: none; color: var(--app-surface-text-muted); }
 .scope :global(.gc-candidate-reason),
 .scope :global(.gc-candidate-empty) { margin: 0; color: var(--app-surface-text-muted); font-size: 11px; line-height: 1.6; }
-.scope :global(.gc-candidate-ui-source) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
 .scope :global(.gc-candidate-adopted) {
   display: flex;

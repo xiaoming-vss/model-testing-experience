@@ -174,6 +174,7 @@ class ControlPlaneClient:
             config: 工作配置
         """
         self._config = config
+        self._task_read_headers: dict[str, dict[str, str]] = {}
         self._client = httpx.Client(
             base_url=config.control_plane_base_url.rstrip("/"),
             headers={
@@ -452,6 +453,8 @@ class ControlPlaneClient:
         remaining_seconds: Callable[[], float],
         on_lease_lost: Callable[[], None] | None = None,
     ) -> UiWorkerTaskSnapshotResponse:
+        if headers:
+            self._task_read_headers[task_id] = dict(headers)
         return parse_snapshot_response(
             await self._get_snapshot(
                 "ui", task_id, headers, remaining_seconds, on_lease_lost
@@ -544,6 +547,28 @@ class ControlPlaneClient:
             self._serialize(payload),
         )
 
+    def report_ui_live_preview(
+        self, task_id: str, run_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Best-effort publish of CDP frame or step overlay for ai_draft_replay."""
+        negotiated = self._task_read_headers.get(task_id)
+        headers = (
+            dict(negotiated)
+            if negotiated
+            else (
+                {"X-Worker-Id": self._config.worker_id, "X-Run-Id": run_id}
+                if run_id
+                else {"X-Worker-Id": self._config.worker_id}
+            )
+        )
+        return self._request(
+            "POST",
+            f"/internal/ui-worker/tasks/{task_id}/live-preview",
+            payload,
+            timeout=2.0,
+            headers=headers,
+        )
+
     def report_ui_steps(
         self, task_id: str, item_id: str | None, steps: list[dict[str, Any]]
     ) -> None:
@@ -622,6 +647,7 @@ class ControlPlaneClient:
         self._request(
             "POST", f"/internal/ui-worker/tasks/{task_id}/completed", body, timeout=300
         )
+        self._task_read_headers.pop(task_id, None)
         artifacts.cleanup(task_id)
 
     def _request(

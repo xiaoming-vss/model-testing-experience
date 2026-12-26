@@ -119,6 +119,10 @@ async def create_candidate_from_successful_attempt(
     if isinstance(source_snapshot, dict):
         # Resume data belongs to this attempt, never to reusable candidate inputs.
         source_snapshot.pop("reviewDraft", None)
+        if (source_snapshot.get("source") or {}).get("uiWorkflowVersion") == "ui_recorded/1.0":
+            source_snapshot["config"]["uiRecordedCases"] = (attempt.output_context_json or {})[
+                "uiRecordedCases"
+            ]
     candidate = AiGenerationCandidate(
         candidate_id=uuid4().hex,
         snapshot_id=uuid4().hex,

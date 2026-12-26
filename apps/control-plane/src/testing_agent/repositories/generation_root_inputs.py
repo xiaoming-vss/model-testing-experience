@@ -229,7 +229,7 @@ async def lock_api_generation_source(
 async def lock_ui_repository_cases_source(
     session: AsyncSession, *, task: AiGenerateTask, frozen_source: dict[str, Any]
 ) -> tuple[RootSnapshot, list[dict[str, Any]]]:
-    """Lock and project selected formal cases against a frozen UI repository pin.
+    """Lock and project selected formal cases for a recording with an optional repository pin.
 
     The caller authorizes and locks the project, requirement and task, and
     supplies a server-stored source snapshot. This does not query GitLab HEAD;
@@ -303,17 +303,15 @@ async def lock_ui_repository_cases_source(
         cases, key=lambda item: (suite_by_id[item.suite_id].id, item.order_no, item.id)
     )
     snapshot = project_ui_source_cases((item, suite_by_id[item.suite_id].name) for item in ordered)
-    payload = {
-        "taskId": task.task_id,
-        "requirementId": task.requirement_id,
-        "sourceRepository": frozen_source.get("sourceRepository"),
-        "uiSourceBatchId": frozen_source.get("uiSourceBatchId"),
-        "functionalCases": snapshot,
-    }
-    material = frozen_source.get("uiSurfaceMaterial")
-    if isinstance(material, dict):
-        payload["uiSurfaceMaterial"] = material
-    root = fingerprint_root_input("ui_repository_cases", payload)
+    root = fingerprint_root_input(
+        "ui_recorded_cases",
+        {
+            **frozen_source,
+            "taskId": task.task_id,
+            "requirementId": task.requirement_id,
+            "functionalCases": snapshot,
+        },
+    )
     return root, snapshot
 
 

@@ -41,8 +41,6 @@ CHECKPOINT_STAGES = {
     "api_design",
     "perf_scenarios",
     "perf_plans",
-    "ui_surface",
-    "ui_design",
 }
 MAX_SEND_ATTEMPTS = 3
 CONFLICT_CODE = 4191

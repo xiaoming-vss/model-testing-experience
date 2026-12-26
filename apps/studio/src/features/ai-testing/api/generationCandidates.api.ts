@@ -1,5 +1,5 @@
+import type { UiRecordedRunBody, UiRecordedRetryBody } from './uiRecorded.contract'
 import { request } from '@/shared/api/request'
-import type { UiGenerationSourceCheck } from './generationChain.api'
 import type {
   AdoptionCheck,
   CandidateAdoptBody,
@@ -36,6 +36,14 @@ function candidatePath(requirementId: string, kind: CandidateChainKind, stage: s
 }
 
 export const generationCandidatesApi = {
+  runRecordedUi: (requirementId: string, body: UiRecordedRunBody) =>
+    request<CandidateRunResult>(`${chainPath(requirementId, 'ui')}/recorded-runs`, {
+      method: 'POST', body: JSON.stringify(body),
+    }),
+  retryRecordedUiCases: (requirementId: string, candidateId: string, body: UiRecordedRetryBody) =>
+    request<CandidateRunResult>(`${chainPath(requirementId, 'ui')}/recorded-runs/${encodeURIComponent(candidateId)}/retry-cases`, {
+      method: 'POST', body: JSON.stringify(body),
+    }),
   reviewDraft: (requirementId: string, attemptId: string) =>
     request<ReviewDraft>(`${stagePath(requirementId, 'function', 'detailed_cases')}/review-drafts/${encodeURIComponent(attemptId)}`),
   current: (requirementId: string, kind: CandidateChainKind, stage: string) =>
@@ -74,10 +82,6 @@ export const generationCandidatesApi = {
     request<CandidateList>(`${candidatePath(requirementId, kind, stage)}?page=${page}&pageSize=${pageSize}`),
   detail: (requirementId: string, kind: CandidateChainKind, stage: string, candidateId: string) =>
     request<CandidateDetail>(`${candidatePath(requirementId, kind, stage)}/${encodeURIComponent(candidateId)}`),
-  checkUiSource: (requirementId: string, stage: string, candidateId: string, body: { expectedCandidateToken: string; gitlabConnectionId?: string }) =>
-    request<UiGenerationSourceCheck>(`${candidatePath(requirementId, 'ui', stage)}/${encodeURIComponent(candidateId)}/source-check`, {
-      method: 'POST', body: JSON.stringify(body),
-    }),
   dispose: (requirementId: string, kind: CandidateChainKind, stage: string, candidateId: string, body: CandidateDispositionBody) =>
     request<CandidateDispositionResult>(`${candidatePath(requirementId, kind, stage)}/${encodeURIComponent(candidateId)}/disposition`, {
       method: 'POST',

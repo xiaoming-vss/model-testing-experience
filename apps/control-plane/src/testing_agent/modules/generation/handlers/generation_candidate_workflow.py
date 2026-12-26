@@ -2,10 +2,10 @@
 
 from dataclasses import asdict
 
-from fastapi import Depends
+from fastapi import Depends, Request
+from fastapi.responses import StreamingResponse
 
 from testing_agent.api.deps import get_current_user_id, get_generation_chain
-from testing_agent.api.deps_projects import get_ui_element_service
 from testing_agent.core.config import Settings, get_settings
 from testing_agent.core.errors import success_payload
 from testing_agent.schemas.generation_candidates import (
@@ -15,9 +15,10 @@ from testing_agent.schemas.generation_candidates import (
     CandidateRunRequest,
     CurrentImportPreviewRequest,
     CurrentImportRequest,
+    UiRecordedRetryRequest,
+    UiRecordedRunRequest,
 )
 from testing_agent.schemas.requirement_design import DesignKind
-from testing_agent.schemas.ui_element import UiSurfaceElementImportRequest
 from testing_agent.services.generation_adoption_application import CandidateAdoptionApplication
 from testing_agent.services.generation_candidate_queries import CandidateQueries
 from testing_agent.services.generation_chain import GenerationChainService
@@ -25,8 +26,7 @@ from testing_agent.services.generation_chain_initialization import CandidateChai
 from testing_agent.services.generation_dispatch_application import CandidateDispatchApplication
 from testing_agent.services.generation_import_application import CurrentImportApplication
 from testing_agent.services.generation_revision_application import CandidateRevisionApplication
-from testing_agent.services.ui_element import UiElementService
-from testing_agent.services.ui_surface_element_import import UiSurfaceElementImport
+from testing_agent.services.ui_recorded_live_stream import authorize_and_stream_recorded_ui_live
 
 
 async def initialize_candidate_chain(
@@ -77,6 +77,45 @@ async def run_candidate_stage(
         requirement_id=requirement_id, kind=kind, stage=stage, request=body, actor_id=user_id
     )
     return success_payload(asdict(result))
+
+
+async def run_recorded_ui(
+    requirement_id: str,
+    body: UiRecordedRunRequest,
+    user_id: str = Depends(get_current_user_id),
+    service: GenerationChainService = Depends(get_generation_chain),
+):
+    return success_payload(
+        asdict(await CandidateDispatchApplication(service).record_ui(requirement_id, body, user_id))
+    )
+
+
+async def retry_recorded_ui(
+    requirement_id: str,
+    candidate_id: str,
+    body: UiRecordedRetryRequest,
+    user_id: str = Depends(get_current_user_id),
+    service: GenerationChainService = Depends(get_generation_chain),
+):
+    return success_payload(
+        asdict(
+            await CandidateDispatchApplication(service).record_ui(
+                requirement_id, body, user_id, candidate_id
+            )
+        )
+    )
+
+
+async def stream_recorded_ui_live(
+    requirement_id: str,
+    attempt_id: str,
+    request: Request,
+    user_id: str = Depends(get_current_user_id),
+    service: GenerationChainService = Depends(get_generation_chain),
+) -> StreamingResponse:
+    return await authorize_and_stream_recorded_ui_live(
+        service, requirement_id, attempt_id, request, user_id
+    )
 
 
 async def revise_candidate_stage(
@@ -182,16 +221,3 @@ async def import_current_stage(
             actor_id=user_id,
         )
     )
-
-
-async def import_ui_surface_elements(
-    requirement_id: str,
-    body: UiSurfaceElementImportRequest,
-    user_id: str = Depends(get_current_user_id),
-    service: GenerationChainService = Depends(get_generation_chain),
-    elements: UiElementService = Depends(get_ui_element_service),
-):
-    result = await UiSurfaceElementImport(service, elements).run(
-        requirement_id=requirement_id, request=body, actor_id=user_id
-    )
-    return success_payload(result.model_dump(by_alias=True))

@@ -1,9 +1,9 @@
 # UI 生成改用仓库画像版本作为源码来源
 
-- 状态：已接受
+- 状态：已取代
 - 日期：2026-11-11
 - 取代：—
-- 被取代：[ADR 0024](0024-generation-candidates-current.md)（画像业务版本选择；实施切换前仍按本文执行）
+- 被取代：[ADR 0024](0024-generation-candidates-current.md)（画像业务版本选择；实施切换前仍按本文执行）、[ADR 0096](0096-single-stage-browser-use-ui-recording.md)
 - 关联：[ADR 0010](0010-unified-ai-execution.md)（统一 AI 执行模型）
 
 2026-11-09。UI 用例生成不再接收人工上传的源码 ZIP，改以仓库画像成功版本中冻结的前端仓库和 commit 作为源码输入。画像是硬前置；UI 发起人必须自行选择画像版本、前端仓库、commit 模式和来源正式功能用例。仓库 pin 在首阶段启动事务内复制并冻结，后续阶段不再重新解析画像或 GitLab。
@@ -45,4 +45,4 @@
 - **一次运行支持多个仓库或多个源码根**：扩大定位和跨应用歧义，第一版按应用拆多次生成。
 - **保留 ZIP 作为长期兜底**：会形成第二条新运行路径，与仓库来源的授权、快照和清理规则分叉；灰度期只保留临时开关，清理后删除兼容代码。
 
-相关文档：[UI 用例三阶段生成与审核](../ui-three-stage-generation.md)、[生成链、阶段版本与正式资产导入](../generation-chain.md)、[统一 S3 文件存储](../file-storage.md)、[AI Worker 上下文](../../ai-worker/CONTEXT.md)、[仓库画像分析](../../ai-worker/repository-profile.md)、[Studio 上下文](../../studio/CONTEXT.md)。
+相关文档：[UI 录制生成](../ui-recorded-generation.md)、[生成链、阶段版本与正式资产导入](../generation-chain.md)、[统一 S3 文件存储](../file-storage.md)、[AI Worker 上下文](../../ai-worker/CONTEXT.md)、[仓库画像分析](../../ai-worker/repository-profile.md)、[Studio 上下文](../../studio/CONTEXT.md)。

@@ -13,6 +13,8 @@ from testing_agent.api.ai_checkpoint import (
 from testing_agent.api.deps import get_file_service, get_worker_task_service
 from testing_agent.api.worker_read import ai_read_identity, single_identity_value
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
+from testing_agent.schemas.ui_draft_replay import UiDraftReplayRequest, UiEnvironmentResolveRequest
+from testing_agent.schemas.ui_recorded_live import UiRecordedLivePreviewRequest
 from testing_agent.schemas.workers import (
     AiCheckpointAck,
     AiCheckpointRequest,
@@ -119,6 +121,45 @@ async def gitlab_credentials(
     service: WorkerTaskService = Depends(get_worker_task_service),
 ):
     return await service.gitlab_credentials(task_id, identity)
+
+
+async def create_ui_draft(
+    task_id: str,
+    body: UiDraftReplayRequest,
+    identity: ReadIdentity | None = Depends(ai_read_identity),
+    service: WorkerTaskService = Depends(get_worker_task_service),
+):
+    return await (await service.draft_replay(task_id, identity)).create(body)
+
+
+async def get_ui_draft(
+    task_id: str,
+    run_id: str,
+    identity: ReadIdentity | None = Depends(ai_read_identity),
+    service: WorkerTaskService = Depends(get_worker_task_service),
+):
+    return await (await service.draft_replay(task_id, identity)).result(run_id)
+
+
+async def resolve_ui_environment(
+    task_id: str,
+    body: UiEnvironmentResolveRequest,
+    identity: ReadIdentity | None = Depends(ai_read_identity),
+    service: WorkerTaskService = Depends(get_worker_task_service),
+):
+    return await (await service.draft_replay(task_id, identity)).resolve(body.names)
+
+
+async def report_ui_live_preview(
+    task_id: str,
+    body: UiRecordedLivePreviewRequest,
+    identity: ReadIdentity | None = Depends(ai_read_identity),
+    service: WorkerTaskService = Depends(get_worker_task_service),
+):
+    from testing_agent.services.ui_recorded_live_stream import publish_recorded_live_preview
+
+    attempt_id = await service.ai_live_preview_attempt_id(task_id, identity)
+    return await publish_recorded_live_preview(attempt_id, body)
 
 
 async def ui_surface_browser(

@@ -11,16 +11,13 @@ from support.generation_source_seed import seed_graph
 
 from testing_agent.domain.generation_root_fingerprints import fingerprint_generation_basis
 from testing_agent.domain.generation_source_closure import SourceClosureError
-from testing_agent.models.ai_generate_task import AiGenerateTask
 from testing_agent.models.ai_generation_stage import AiGenerationStage
 from testing_agent.models.generation_candidates import (
     AiGenerationCandidate,
     AiGenerationStageContent,
-    RequirementGenerationChain,
 )
 from testing_agent.schemas.generation_candidates import CandidateRunRequest, SourceSelection
 from testing_agent.services.generation_source_selection import resolve_run_sources
-from testing_agent.services.generation_ui_candidate_source import read_selected_ui_surface_source
 
 
 def seed_slots(sync, graph):
@@ -396,60 +393,3 @@ async def test_revision_source_checks_same_stage_parent_and_its_frozen_inputs(da
     sync.flush()
     with pytest.raises(SourceClosureError, match="source_stale"):
         await resolve(sync, request)
-
-
-async def test_ui_surface_source_selection_checks_candidate_and_current_tokens(database):  # noqa: F811
-    sync, _, _ = database
-    graph = seed_graph(sync)
-    sync.query(AiGenerateTask).filter_by(task_id="task").one().task_type = "ui_case_generate"
-    sync.query(RequirementGenerationChain).filter_by(chain_id="function-chain").one().kind = "ui"
-    sync.query(AiGenerationStage).filter_by(id="stage-a").one().stage = "ui_surface"
-    candidate = sync.query(AiGenerationCandidate).filter_by(candidate_id="a").one()
-    sync.commit()
-    session = AsyncSessionAdapter(sync)
-    current = CandidateRunRequest(connection_id="c")
-    with pytest.raises(SourceClosureError, match="pending_upstream"):
-        await read_selected_ui_surface_source(session, requirement_id="req", request=current)
-    choice = SourceSelection(
-        chain_kind="ui",
-        stage="ui_surface",
-        source_kind="candidate",
-        candidate_id="a",
-        snapshot_id=graph["a"].snapshot_id,
-        expected_candidate_token="token-a",
-    )
-    trial = CandidateRunRequest(
-        connection_id="c", generation_mode="trial", source_selections=[choice]
-    )
-    selected = await read_selected_ui_surface_source(session, requirement_id="req", request=trial)
-    assert selected.candidate_id == "a" and selected.source == SOURCE_SNAPSHOT["source"]
-    selected.source["instruction"] = "changed"
-    assert candidate.source_snapshot_json == SOURCE_SNAPSHOT
-    stale = choice.model_copy(update={"expected_candidate_token": "stale"})
-    with pytest.raises(SourceClosureError, match="concurrent_change"):
-        await read_selected_ui_surface_source(
-            session,
-            requirement_id="req",
-            request=trial.model_copy(update={"source_selections": [stale]}),
-        )
-    sync.add(
-        AiGenerationStageContent(
-            stage_id="stage-a",
-            chain_id="function-chain",
-            stage="ui_surface",
-            content_token="current-a",
-            source_candidate_id="a",
-        )
-    )
-    sync.commit()
-    selected = await read_selected_ui_surface_source(session, requirement_id="req", request=current)
-    assert selected.current_token == "current-a"
-    stale_current = SourceSelection(
-        chain_kind="ui", stage="ui_surface", source_kind="current", expected_current_token="old"
-    )
-    with pytest.raises(SourceClosureError, match="concurrent_change"):
-        await read_selected_ui_surface_source(
-            session,
-            requirement_id="req",
-            request=trial.model_copy(update={"source_selections": [stale_current]}),
-        )

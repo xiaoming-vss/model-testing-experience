@@ -12,13 +12,12 @@ from pydantic import ValidationError
 
 from testing_agent_ai_worker.agent.config_builder import task_config_path
 from testing_agent_ai_worker.agent.paths import resolve_task_workspace
-from testing_agent_ai_worker.agent.skill_step import run_skill_step
+from testing_agent_ai_worker.agent.prompt_step import run_agent_prompt
 from testing_agent_ai_worker.config.models import AgentBackendConfig, UiGenerationConfig
 from testing_agent_ai_worker.core.errors import UserFacingError, validation_error_message
 from testing_agent_ai_worker.models.execution import TaskResult, TaskStatus
 from testing_agent_ai_worker.models.task import GitlabCredentials, Task
 from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
-from testing_agent_ai_worker.platform.task_reads import read_task_input
 from testing_agent_ai_worker.tasks.git_workspace import (
     GitWorkspaceError,
     retain_failed_workspace,
@@ -27,7 +26,6 @@ from testing_agent_ai_worker.tasks.git_workspace import (
 from testing_agent_ai_worker.tasks.output_repair import parse_yaml
 from testing_agent_ai_worker.tasks.result_summary import build_task_result_summary
 from testing_agent_ai_worker.tasks.runtime_json import ModelContractError
-from testing_agent_ai_worker.tasks.ui_case_generate.missing_fields import draft_step_for_validation
 from testing_agent_ai_worker.tasks.ui_case_generate.repository_source import (
     PinnedRepositorySourcePreparer,
     RepositorySource,
@@ -91,7 +89,7 @@ class UiCaseExecutor(TaskExecutor):
         credentials_fetcher: Callable[[Task], list[GitlabCredentials]] | None = None,
         ui_generation_config: UiGenerationConfig | None = None,
         client: PlatformHttpClient | None = None,
-        skill_runner=run_skill_step,
+        recorded_runner: Callable = run_agent_prompt,
     ) -> None:
         self.agent_config = agent_config
         self.ui_generation_config = ui_generation_config or UiGenerationConfig()
@@ -105,10 +103,10 @@ class UiCaseExecutor(TaskExecutor):
         self.credentials_fetcher = credentials_fetcher or (
             build_credentials_fetcher(client) if client is not None else None
         )
-        self.skill_runner = skill_runner
+        self.recorded_runner = recorded_runner
         self.client = client
 
-    def execute(self, task: Task, started_at: datetime, progress_callback) -> TaskResult | None:
+    def execute(self, task: Task, started_at: datetime, progress_callback) -> TaskResult:
         if task.task_type != "ui_case_generate":
             return self._failure(task, started_at, f"不支持的任务类型: {task.task_type}")
 
@@ -118,39 +116,26 @@ class UiCaseExecutor(TaskExecutor):
             chain.validate_ui_stage_task(task)
             workspace = resolve_task_workspace(self.agent_config, task)
             repository_run_root = task_run_root(self.agent_config, task)
-            source_root, repository_source = self._prepare_repository_source(task)
+            source_root = None
+            if task.bindings and task.payload.metadata.get("sourceRepository"):
+                source_root, repository_source = self._prepare_repository_source(task)
             with task_config_path(agent_config=self.agent_config, task=task) as config_path:
-                if task.current_stage == "ui_surface" and task.payload.metadata.get(
-                    "uiSurfaceMaterial"
-                ):
-                    from .surface import execute_surface
+                from .recorded_executor import execute_recorded
 
-                    client = self.client
-                    if client is None:
-                        raise UserFacingError("浏览器凭据接口未配置")
-                    execute_surface(
-                        task=task,
-                        source_root=source_root,
-                        workspace=workspace,
-                        config_path=config_path,
-                        progress_callback=progress_callback,
-                        get=lambda path: read_task_input(client, path),
-                        settings=self.ui_generation_config,
-                        skill_runner=self.skill_runner,
-                    )
-                    result = None
-                else:
-                    result = chain.execute_stage(
-                        task=task,
-                        started_at=started_at,
-                        progress_callback=progress_callback,
-                        source_root=source_root,
-                        workspace=workspace,
-                        config_path=config_path,
-                        skill_runner=self.skill_runner,
-                        validate_yaml=_validate_ui_stage_yaml,
-                        source_metadata=repository_source.metadata,
-                    )
+                if self.client is None:
+                    raise UserFacingError("录制式 UI 生成需要控制面连接")
+                result = execute_recorded(
+                    task=task,
+                    started_at=started_at,
+                    progress_callback=progress_callback,
+                    source_root=source_root,
+                    workspace=workspace,
+                    config_path=config_path,
+                    settings=self.ui_generation_config,
+                    prompt_runner=self.recorded_runner,
+                    agent_config=self.agent_config,
+                    client=self.client,
+                )
             self._cleanup_repository_source(repository_source, success=True)
             return result
         except (OSError, ValueError, yaml.YAMLError, RepositorySourceError) as error:
@@ -261,10 +246,6 @@ def _validate_ui_step(step: object, case_index: int, step_index: int) -> None:
     prefix = f"第 {case_index} 条 UI 用例的第 {step_index} 个步骤"
     if not isinstance(step, dict):
         raise ModelContractError(f"{prefix}必须是 mapping")
-    try:
-        step = draft_step_for_validation(step)
-    except ValueError as exc:
-        raise ModelContractError(f"{prefix}: {exc}") from None
     required_fields = {"orderNo", "stepName", "keyword", "continueOnFailure", "enabled"}
     if not required_fields.issubset(step):
         raise ModelContractError(f"{prefix}缺少必填字段")
@@ -315,13 +296,11 @@ def _is_integer(value: object) -> bool:
 
 
 def _validate_ui_stage_yaml(output_yaml: str) -> int:
-    """Reject draft fields/types that the control plane cannot accept before publishing."""
-    from .completion import compile_case
+    """Validate formal UI YAML before publishing."""
 
-    parsed = parse_yaml(output_yaml)
-    if not isinstance(parsed, list):
+    cases = parse_yaml(output_yaml)
+    if not isinstance(cases, list):
         raise ModelContractError("UI 用例结果顶层必须是 YAML list")
-    cases = [compile_case(case, for_validation=True) for case in parsed]
     for index, case in enumerate(cases, 1):
         _validate_ui_case(case, index)
     case_fields = {"name", "enabled", "stepsJson", "orderNo"}
@@ -335,16 +314,14 @@ def _validate_ui_stage_yaml(output_yaml: str) -> int:
         "locatorValue",
         "operationValue",
         "comparator",
-        "missingFields",
         "saveTo",
     }
     for case in cases:
         if set(case) - case_fields:
             raise ModelContractError("UI 用例包含不支持的字段")
-        for raw_step in case["stepsJson"]:
-            if set(raw_step) - step_fields:
+        for step in case["stepsJson"]:
+            if set(step) - step_fields:
                 raise ModelContractError("UI 步骤包含不支持的字段")
-            step = draft_step_for_validation(raw_step)
             validate_step_variables(step)
             normalize_save_to(step, field_path=f"用例 {case['orderNo']} 步骤 {step['orderNo']}")
             keyword, value = step["keyword"], step.get("operationValue")

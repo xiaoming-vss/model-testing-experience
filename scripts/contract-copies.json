@@ -123,29 +123,15 @@
       ]
     },
     {
-      "canonical": "apps/control-plane/src/testing_agent/domain/ui_completion.py",
-      "targets": [
-        "apps/ai-worker/src/testing_agent_ai_worker/tasks/ui_case_generate/completion.py"
-      ]
-    },
-    {
-      "canonical": "apps/ai-worker/src/testing_agent_ai_worker/tasks/ui_case_generate/missing_fields.py",
-      "targets": [
-        "apps/control-plane/src/testing_agent/domain/ui_generation_missing_fields.py"
-      ]
-    },
-    {
       "canonical": "apps/control-plane/src/testing_agent/domain/ui_variable_template.py",
       "targets": [
-        "apps/ai-worker/src/testing_agent_ai_worker/tasks/ui_case_generate/ui_variable_template.py",
-        "apps/control-plane/default-skills/mtx-generate-ui-test-case/scripts/ui_variable_template.py"
+        "apps/ai-worker/src/testing_agent_ai_worker/tasks/ui_case_generate/ui_variable_template.py"
       ]
     },
     {
       "canonical": "apps/control-plane/src/testing_agent/domain/variable_names.py",
       "targets": [
-        "apps/ai-worker/src/testing_agent_ai_worker/tasks/ui_case_generate/variable_names.py",
-        "apps/control-plane/default-skills/mtx-generate-ui-test-case/scripts/variable_names.py"
+        "apps/ai-worker/src/testing_agent_ai_worker/tasks/ui_case_generate/variable_names.py"
       ]
     },
     {
@@ -154,10 +140,6 @@
         {
           "path": "apps/ai-worker/src/testing_agent_ai_worker/tasks/ui_case_generate/ui_step_extract.py",
           "replace": [["from testing_agent.domain.", "from ."]]
-        },
-        {
-          "path": "apps/control-plane/default-skills/mtx-generate-ui-test-case/scripts/ui_step_extract.py",
-          "replace": [["from testing_agent.domain.", "from "]]
         }
       ]
     },
@@ -167,24 +149,6 @@
         "apps/control-plane/default-skills/mtx-analyze-functional-requirements/scripts/material_checks.py",
         "apps/control-plane/default-skills/mtx-generate-traceable-test-points/scripts/material_checks.py",
         "apps/control-plane/default-skills/mtx-analyze-test-case-relations/scripts/material_checks.py"
-      ]
-    },
-    {
-      "canonical": "apps/control-plane/default-skills/mtx-generate-ui-test-case/scripts/execution_profile.py",
-      "targets": [
-        "apps/control-plane/default-skills/mtx-map-functional-cases-to-ui-scenarios/scripts/execution_profile.py"
-      ]
-    },
-    {
-      "canonical": "apps/control-plane/default-skills/mtx-generate-ui-test-case/references/execution-profile.json",
-      "targets": [
-        "apps/control-plane/default-skills/mtx-map-functional-cases-to-ui-scenarios/references/execution-profile.json"
-      ]
-    },
-    {
-      "canonical": "apps/control-plane/default-skills/mtx-generate-ui-test-case/references/execution-profile.md",
-      "targets": [
-        "apps/control-plane/default-skills/mtx-map-functional-cases-to-ui-scenarios/references/execution-profile.md"
       ]
     }
   ]

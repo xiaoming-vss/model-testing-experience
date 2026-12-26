@@ -307,44 +307,12 @@ def test_current_options_without_profile_is_empty():
     assert options["currentProfile"] is None
 
 
-async def test_source_check_reports_branch_drift_without_mutation(db):  # noqa: F811
-    seed_profile(
-        db,
-        [
-            (
-                repository_profile(profile_repository("repo-front", "frontend")),
-                [profile_binding()],
-            )
-        ],
-    )
-    service, connections = source_service(db, head_commit="sha-new-head")
-    current = SimpleNamespace(
-        profile=repository_profile(profile_repository("repo-front", "frontend")),
-        bindings=[profile_binding()],
-    )
-    result = await service.check_current(
-        current=current,
-        project_id="p",
-        user_id="u",
-        repository_id="repo-front",
-        pinned_commit="sha-profile",
-    )
-    assert result == {
-        "repositoryId": "repo-front",
-        "branch": "main",
-        "pinnedCommit": "sha-profile",
-        "currentCommit": "sha-new-head",
-        "changed": True,
-    }
-    connections.resolve_gitlab_commit.assert_awaited_once()
-
-
 def seed_ui_task(session, *, case_contents: list[dict] | None = None):
     seed_task(session)
     task = session.query(AiGenerateTask).filter_by(task_id="task").one()
     task.task_type = "ui_case_generate"
     task.source_type = "repository"
-    session.add(AiGenerationStage(id="ui-surface", task_id=task.task_id, stage="ui_surface"))
+    session.add(AiGenerationStage(id="ui-recording", task_id=task.task_id, stage="ui_yaml"))
     session.add(FunctionTestSuite(suite_id="suite", requirement_id="r", name="功能"))
     session.flush()
     for index, content in enumerate(
@@ -380,6 +348,7 @@ async def test_worker_authorization_rechecks_ui_initiator_gitlab_connection(db, 
         input_snapshot_json={
             "llmConnectionId": "llm",
             "source": {
+                "uiWorkflowVersion": "ui_recorded/1.0",
                 "sourceKind": "repository",
                 "bindings": [ui_binding()],
             },
@@ -432,7 +401,7 @@ async def test_revocation_identity_aggregates_ui_gitlab_connection(db):
         worker_task_id="ui-worker",
         input_snapshot_json={
             "llmConnectionId": "llm",
-            "source": {"bindings": [ui_binding()]},
+            "source": {"uiWorkflowVersion": "ui_recorded/1.0", "bindings": [ui_binding()]},
         },
     )
     db.add(attempt)
@@ -456,86 +425,8 @@ def test_ui_source_routes_replace_archive_endpoints():
 
     paths = create_app().openapi()["paths"]
     assert "get" in paths["/v1/requirements/{requirementId}/generation/ui/source-options"]
-    assert "post" in paths["/v1/requirements/{requirementId}/generation/ui/source-check"]
     assert "/v1/ui-case-generate-tasks/{taskId}/source-archive" not in paths
     assert "/internal/ai-worker/tasks/{taskId}/source-archive" not in paths
-
-
-async def test_source_options_and_check_handlers_return_safe_payloads(monkeypatch):
-    from types import SimpleNamespace
-
-    from testing_agent.modules.generation.handlers.generation_chain import (
-        check_ui_generation_source,
-        get_ui_generation_source_options,
-    )
-    from testing_agent.schemas.generation_chain import UiGenerationSourceCheckRequest
-    from testing_agent.services.repository_profile_current import RepositoryProfileCurrent
-
-    current = SimpleNamespace(
-        candidate_id="profile-attempt-1", snapshot_id="snapshot", current_token="token"
-    )
-    monkeypatch.setattr(RepositoryProfileCurrent, "read", AsyncMock(return_value=current))
-
-    options = {
-        "currentProfile": {
-            "candidateId": "profile-attempt-1",
-            "label": "当前画像",
-            "repositories": [
-                {
-                    "repositoryId": "repo-front",
-                    "role": "frontend",
-                    "isFrontend": True,
-                    "available": True,
-                }
-            ],
-            "defaultRepositoryId": "repo-front",
-        },
-        "defaultRepositoryId": "repo-front",
-    }
-    checked = {
-        "repositoryId": "repo-front",
-        "branch": "main",
-        "pinnedCommit": "sha-old",
-        "currentCommit": "sha-new",
-        "changed": True,
-    }
-    service = SimpleNamespace(
-        scope=AsyncMock(),
-        repository=SimpleNamespace(candidate_chain_task=AsyncMock(return_value=None)),
-        tasks=SimpleNamespace(
-            session=None,
-            get_requirement=AsyncMock(return_value=SimpleNamespace(sprint_id="s")),
-            get_sprint=AsyncMock(return_value=SimpleNamespace(project_id="p")),
-        ),
-        ui_sources=SimpleNamespace(
-            current_options=lambda value: options if value is current else {},
-            check_current=AsyncMock(return_value=checked),
-        ),
-    )
-    listed = await get_ui_generation_source_options("r", user_id="u", service=service)
-    data = listed["data"].model_dump(by_alias=True)
-    assert data["currentProfile"]["candidateId"] == "profile-attempt-1"
-    assert data["currentProfile"]["repositories"][0]["repositoryId"] == "repo-front"
-
-    result = await check_ui_generation_source(
-        "r",
-        UiGenerationSourceCheckRequest(
-            profileCandidateId="profile-attempt-1",
-            repositoryId="repo-front",
-            pinnedCommit="sha-old",
-        ),
-        user_id="u",
-        service=service,
-    )
-    assert result["data"].model_dump(by_alias=True) == checked
-    service.ui_sources.check_current.assert_awaited_once_with(
-        current=current,
-        project_id="p",
-        user_id="u",
-        repository_id="repo-front",
-        pinned_commit="sha-old",
-        gitlab_connection_id="",
-    )
 
 
 async def test_direct_attempt_view_hides_ui_repository_bindings(db):  # noqa: F811
@@ -563,6 +454,7 @@ async def test_direct_attempt_view_hides_ui_repository_bindings(db):  # noqa: F8
         worker_task_id="ui-worker",
         input_snapshot_json={
             "source": {
+                "uiWorkflowVersion": "ui_recorded/1.0",
                 "sourceKind": "repository",
                 "sourceProfileCandidateId": "profile-attempt-1",
                 "sourceRepository": {

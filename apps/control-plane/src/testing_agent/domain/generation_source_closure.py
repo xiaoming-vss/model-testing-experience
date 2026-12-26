@@ -119,7 +119,6 @@ def resolve_source_closure(
     roots_by_key: dict[RootKey, RootSnapshot] = {}
     visiting: set[str] = set()
     visited: set[str] = set()
-    ui_batch: str | None = None
 
     def visit_root(snapshot_id: str) -> None:
         root = roots.get(snapshot_id)
@@ -138,7 +137,6 @@ def resolve_source_closure(
         roots_by_key[root.key] = root
 
     def visit(snapshot_id: str) -> None:
-        nonlocal ui_batch
         if snapshot_id in visiting:
             raise SourceClosureError("source_conflict")
         if snapshot_id in visited:
@@ -173,11 +171,13 @@ def resolve_source_closure(
             raise SourceClosureError("source_conflict")
         stages_by_key[node.key] = node
         if node.chain_kind == "ui":
-            if not node.source_batch_id:
+            if not node.source_batch_id or len(node.root_snapshot_ids) != 1:
                 raise SourceClosureError("source_unknown")
-            if ui_batch is not None and ui_batch != node.source_batch_id:
+            root = roots.get(node.root_snapshot_ids[0])
+            if root is None or root.resource_kind != "ui_recorded_cases":
+                raise SourceClosureError("source_unknown")
+            if root.source_batch_id != node.source_batch_id:
                 raise SourceClosureError("source_conflict")
-            ui_batch = node.source_batch_id
         if len(set(node.parent_snapshot_ids)) != len(node.parent_snapshot_ids):
             raise SourceClosureError("source_conflict")
         visiting.add(snapshot_id)

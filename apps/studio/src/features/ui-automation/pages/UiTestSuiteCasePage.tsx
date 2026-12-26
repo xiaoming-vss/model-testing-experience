@@ -111,6 +111,7 @@ function UiSuiteSession({ suiteId }: { suiteId: string }) {
         />
         <UiSuiteCaseInspector
           selected={selected}
+          suite={suite.data}
           environment={env}
           canExecute={env.can('execute')}
           disabled={disabled}

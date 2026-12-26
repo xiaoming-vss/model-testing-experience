@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Literal, TypeAlias
 
 from pydantic import BaseModel, Field, field_validator
@@ -111,13 +112,19 @@ class UiGenerationConfig(BaseModel):
     # 只统计 checkout 后的工作树(不含 .git);超限直接失败,避免把异常大仓库交给模型。
     max_repo_size_mb: float = Field(default=500.0, gt=0, allow_inf_nan=False)
     max_repo_files: int = Field(default=200_000, gt=0)
-    # 一次 UI 首阶段尝试共用的浏览器核验预算；超时保留已完成的源码盘点和核验结果。
+    # 每条功能用例的浏览器探索预算。
     browser_exploration_seconds: float = Field(default=900.0, gt=0, allow_inf_nan=False)
-    # 一次尝试最多访问的页面/容器状态数；超出的状态保留未核验记录。
-    browser_max_states: int = Field(default=12, gt=0)
     # 仅用于自签名证书的内部测试环境；开启后不再校验证书，可能暴露登录凭据。
     browser_ignore_https_errors: bool = False
     browser_executable_path: str = ""
+    browser_use_vision: bool = True
+    browser_use_max_steps: int = Field(default=60, ge=5, le=120)
+
+    def vision_enabled(self) -> bool:
+        vision = os.getenv("MTX_BROWSER_USE_VISION", str(self.browser_use_vision)).strip().lower()
+        if vision not in {"1", "true", "0", "false"}:
+            raise ValueError("MTX_BROWSER_USE_VISION 必须是 0、1、true 或 false")
+        return vision in {"1", "true"}
 
 
 class LoggingConfig(BaseModel):

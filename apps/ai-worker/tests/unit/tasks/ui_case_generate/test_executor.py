@@ -1,14 +1,9 @@
 import unittest
-from pathlib import Path
 
-from testing_agent_ai_worker.config.models import PiConfig
-from testing_agent_ai_worker.models.task import RepositoryBinding, Task, TaskPayload
+import yaml
+
 from testing_agent_ai_worker.tasks.ui_case_generate.executor import (
-    UiCaseExecutor,
     _validate_ui_stage_yaml,
-)
-from testing_agent_ai_worker.tasks.ui_case_generate.repository_source import (
-    RepositorySource,
 )
 
 VALID_YAML = """- name: 登录成功
@@ -52,75 +47,14 @@ ALL_KEYWORDS_YAML = """- name: 所有关键字字段规则
 """
 
 
-class FakeRepositoryPreparer:
-    def __init__(self, run_root: Path, *, error: Exception | None = None) -> None:
-        self.run_root = run_root
-        self.error = error
-        self.credentials: list[object] = []
-
-    def prepare(self, *, task: Task, credentials) -> RepositorySource:
-        self.credentials.extend(credentials)
-        if self.error is not None:
-            raise self.error
-        source_root = self.run_root / "source"
-        source_root.mkdir(parents=True, exist_ok=True)
-        (source_root / "Login.tsx").write_text("export const Login = () => null", encoding="utf-8")
-        return RepositorySource(
-            binding=task.bindings[0],
-            run_root=self.run_root,
-            source_root=source_root,
-            commit="a1b2c3d",
-        )
-
-
 class UiCaseExecutorTests(unittest.TestCase):
-    def _task(self) -> Task:
-        return Task(
-            task_id="ui-task-1",
-            attempt_id="run-1",
-            generate_task_id="generate-1",
-            task_type="ui_case_generate",
-            project_id="project-1",
-            sprint_id="sprint-1",
-            requirement_id="requirement-1",
-            payload=TaskPayload(
-                source_content="不得传入技能",
-                extra_instruction="覆盖登录流程",
-                metadata={
-                    "sourceKind": "repository",
-                    "sourceRepository": {
-                        "bindingId": "binding-1",
-                        "repositoryId": "repo-1",
-                        "pathWithNamespace": "team/web-admin",
-                        "branch": "main",
-                        "commit": "a1b2c3d",
-                    },
-                    "sourceCommit": "a1b2c3d",
-                },
-            ),
-            bindings=[
-                RepositoryBinding(
-                    bindingId="binding-1",
-                    repositoryId="repo-1",
-                    pathWithNamespace="team/web-admin",
-                    branch="main",
-                    headCommit="a1b2c3d",
-                    cloneUrl="https://gitlab.example.com/team/web-admin.git",
-                )
-            ],
-            gitlab_credentials_url="/internal/ai-worker/tasks/worker-task-1/gitlab-credentials",
-        )
-
-    def _executor(
-        self, temp_dir: str, *, preparer=None, skill_runner, error=None
-    ) -> UiCaseExecutor:
-        run_root = Path(temp_dir) / "run"
-        return UiCaseExecutor(
-            agent_config=PiConfig(runtime_root=temp_dir),
-            repository_source_preparer=preparer or FakeRepositoryPreparer(run_root, error=error),
-            credentials_fetcher=lambda task: ["credential"],
-            skill_runner=skill_runner,
-        )
+    def test_rejects_draft_fields_even_on_complete_cases(self):
+        case = yaml.safe_load(VALID_YAML)[0]
+        for field, target in (("draftVersion", case), ("missingFields", case["stepsJson"][0])):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "不支持的字段"):
+                target[field] = []
+                _validate_ui_stage_yaml(yaml.safe_dump([case]))
+            del target[field]
 
     def test_validator_rejects_single_mapping(self) -> None:
         with self.assertRaisesRegex(ValueError, "顶层必须是 YAML list"):

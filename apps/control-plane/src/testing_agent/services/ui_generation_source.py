@@ -1,6 +1,6 @@
 """Resolve UI generation source from the adopted repository profile.
 
-A UI run copies the profile's repository pin into its own first-stage snapshot.
+A recording can copy the profile's repository pin into its frozen snapshot.
 It uses the UI initiator's personal GitLab authorization.
 """
 
@@ -219,33 +219,6 @@ class UiGenerationSourceService:
             repository=pin,
             binding=worker_binding,
         )
-
-    async def check_current(
-        self,
-        *,
-        current: Any,
-        project_id: str,
-        user_id: str,
-        repository_id: str,
-        pinned_commit: str,
-        gitlab_connection_id: str = "",
-    ) -> dict[str, Any]:
-        """Check a repository from a previously verified current profile."""
-        _, binding = self._current_repository(current, repository_id)
-        branch = str(binding.get("branch") or "").strip()
-        if not branch:
-            raise dynamic_error(ErrBadRequest, "当前画像中的仓库缺少工作分支")
-        access = await self.resolve_binding_access(
-            project_id, user_id, binding, gitlab_connection_id=gitlab_connection_id
-        )
-        head = await self.resolve_latest_commit(project_id, user_id, repository_id, branch, access)
-        return {
-            "repositoryId": repository_id,
-            "branch": branch,
-            "pinnedCommit": pinned_commit,
-            "currentCommit": head,
-            "changed": bool(pinned_commit) and head != pinned_commit,
-        }
 
     async def rebind_frozen(
         self,

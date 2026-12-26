@@ -17,14 +17,14 @@
       "maxLinesPerFunction": 248
     },
     "src/features/ai-testing/components/CandidateStageWorkspace.tsx": {
-      "maxLinesPerFunction": 510,
-      "maxLines": 583
+      "maxLinesPerFunction": 458,
+      "maxLines": 528
     },
     "src/features/ai-testing/components/GeneratedCasesReviewView.tsx": {
       "maxLinesPerFunction": 220
     },
     "src/features/ai-testing/components/RequirementGenerationPanorama.tsx": {
-      "maxLinesPerFunction": 237
+      "maxLinesPerFunction": 232
     },
     "src/features/ai-testing/components/RequirementMaterialReader.tsx": {
       "maxLinesPerFunction": 355,
@@ -36,11 +36,8 @@
     "src/features/ai-testing/components/TraceablePointsView.tsx": {
       "maxLinesPerFunction": 211
     },
-    "src/features/ai-testing/components/UiGenerationSourceConfig.tsx": {
-      "maxLinesPerFunction": 278
-    },
     "src/features/ai-testing/hooks/useRequirementRepositoryProfileWorkspace.ts": {
-      "maxLinesPerFunction": 264
+      "maxLinesPerFunction": 262
     },
     "src/features/ai-testing/pages/AiSkillLibraryPage.tsx": {
       "maxLinesPerFunction": 206

@@ -185,20 +185,21 @@ def test_frozen_ui_selection_and_partial_limitations():
         content='[{"name":"A","stepsJson":[]},{"name":"B","stepsJson":[]}]',
         source_snapshot={
             "config": {
-                "uiDesign": {
+                "uiRecordedCases": {
+                    "sourceRepository": {"softwareRepositoryId": "repo"},
                     "cases": [
                         {
-                            "caseId": "C1",
+                            "functionCaseId": "C1",
+                            "functionCaseTitle": "注册",
+                            "module": "帐号",
+                            "status": "partial",
+                            "replay": {"status": "success"},
                             "name": "B",
                             "coverage": "partial",
                             "limitations": ["仅桌面", "无短信"],
                         }
-                    ]
+                    ],
                 }
-            },
-            "source": {
-                "functionalCases": [{"caseId": "C1", "title": "注册", "module": "帐号"}],
-                "sourceRepository": {"softwareRepositoryId": "repo"},
             },
         },
     )

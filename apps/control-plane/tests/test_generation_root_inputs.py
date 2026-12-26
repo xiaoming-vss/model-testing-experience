@@ -19,7 +19,7 @@ from testing_agent.models.function_test_suite import FunctionTestSuite
 from testing_agent.models.requirement import Requirement
 from testing_agent.models.software_repository import SoftwareRepository
 from testing_agent.models.stored_file import StoredFile
-from testing_agent.repositories.ai_generate_task import AiGenerateTaskRepository
+from testing_agent.repositories.ai_generate_task import project_ui_source_cases
 from testing_agent.repositories.generation_root_inputs import (
     lock_api_generation_source,
     lock_requirement_document_root,
@@ -177,10 +177,16 @@ async def test_ui_root_tracks_only_selected_cases_and_keeps_frozen_commit(databa
     task.task_type = "ui_case_generate"
     sync.commit()
     session = AsyncSessionAdapter(sync)
-    cases = await AiGenerateTaskRepository(session).list_ui_source_cases("req", ["two", "one"])
+    cases = project_ui_source_cases(
+        (sync.query(FunctionTestCase).filter_by(case_id=key).one(), "suite")
+        for key in ("one", "two")
+    )
     frozen_source = {
         "taskId": task.task_id,
         "requirementId": "req",
+        "environmentId": "env",
+        "writeMode": "read_only",
+        "uiWorkflowVersion": "ui_recorded/1.0",
         "uiSourceBatchId": "batch",
         "sourceRepository": {
             "repositoryId": "repo",
@@ -191,7 +197,7 @@ async def test_ui_root_tracks_only_selected_cases_and_keeps_frozen_commit(databa
         },
         "functionalCases": cases,
     }
-    expected = fingerprint_root_input("ui_repository_cases", frozen_source)
+    expected = fingerprint_root_input("ui_recorded_cases", frozen_source)
     root, locked_cases = await lock_ui_repository_cases_source(
         session, task=task, frozen_source=frozen_source
     )
@@ -221,3 +227,7 @@ async def test_ui_root_tracks_only_selected_cases_and_keeps_frozen_commit(databa
     assert (
         await lock_ui_repository_cases_root(session, task=task, frozen_source=frozen_source)
     ).content_hash != expected.content_hash
+    selected.invalidated_at = datetime.now(UTC)
+    sync.flush()
+    with pytest.raises(IncompleteRootInput, match="unavailable"):
+        await lock_ui_repository_cases_root(session, task=task, frozen_source=frozen_source)

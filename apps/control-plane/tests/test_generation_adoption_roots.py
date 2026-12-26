@@ -29,7 +29,7 @@ async def test_ui_root_uses_candidate_selection_instead_of_current(database):  #
             FunctionTestCase(case_id="other", suite_id="suite", title="candidate case"),
         ]
     )
-    candidate = sync.query(AiGenerationCandidate).filter_by(candidate_id="ui-candidate-2").one()
+    candidate = sync.query(AiGenerationCandidate).filter_by(candidate_id="ui-candidate-0").one()
     candidate.current_attempt_id = "ui-attempt"
     snapshot = deepcopy(candidate.source_snapshot_json)
     snapshot["source"]["functionalCases"] = [{"caseId": "other"}]
@@ -38,15 +38,15 @@ async def test_ui_root_uses_candidate_selection_instead_of_current(database):  #
     session = AsyncSessionAdapter(sync)
     body = CandidateAdoptRequest(
         action="adopt",
-        candidate_id="ui-candidate-2",
-        expected_candidate_token="ui-token-2",
+        candidate_id="ui-candidate-0",
+        expected_candidate_token="ui-token-0",
         expected_attempt_id="ui-attempt",
-        expected_current_token="ui-current-2",
+        expected_current_token="ui-current-0",
         request_id=uuid4(),
     )
     options = dict(requirement_id="req", kind="ui", stage="ui_yaml")
     current_root = await lock_import_roots(
-        session, expected_current_token="ui-current-2", **options
+        session, expected_current_token="ui-current-0", **options
     )
     candidate_root = await lock_adoption_roots(session, request=body, **options)
     assert candidate_root != current_root

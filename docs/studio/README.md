@@ -4,7 +4,7 @@
 
 历史验收：[候选工作区独立采用视觉验收](records/2026-11-22-independent-adoption-visual-check.md)、[候选侧栏视觉验收](records/2026-11-21-candidate-sidebar-visual-check.md)、[EntityCard 颜色回归](records/2026-11-20-entity-card-visual-check.md)。
 
-[UI 用例三阶段原文审核](../control-plane/ui-three-stage-generation.md)
+[UI 录制生成](../control-plane/ui-recorded-generation.md)
 
 专题规划：[Agent 前端开发约束与规范站落地规划（提案）](records/2026-12-17-agent-frontend-plan.md)。
 
@@ -81,7 +81,7 @@ HTML 入口是 `index.html`，它加载 `/src/main.tsx`，再转发到 `src/app/
 | `generation-canvas.module.css` | 生成画布、阶段卡片、阅读态与阶段检查器 |
 | `candidate-workspace.module.css` | 候选工作区聚焦卡、当前采用入口、候选磁贴、生成／来源／最近生成卡片及阶段操作 |
 | `artifact-cases.module.css` | 用例名称树、用例浏览器、候选编辑字段与仓库画像 |
-| `ui-stage-visual.module.css` | UI 三阶段可视化的深色覆盖、CodeMirror 兜底与产物模式切换；浅色布局/排版在 `components/uiStageVisual/uiStageVisualClasses.ts` |
+| `ui-stage-visual.module.css` | 产物模式切换与工具栏布局 |
 | `shared/styles/case-relations.module.css` | 用例关系图谱的 React Flow 节点、阅读浮层与 JSON 页签皮肤；需求生成链与测试单图谱共用 |
 
 需求评审、测试点、测试范围分析和材料整理使用 `shared/components/ArtifactView` + Tailwind；公共原语的复杂皮肤只在 `shared/styles/run-view.module.css`，与滚动容器耦合的宿主适配在 `features/ai-testing/styles/` 下的 `*.module.css`；页面不新增同构布局 CSS。
@@ -117,7 +117,7 @@ HTML 入口是 `index.html`，它加载 `/src/main.tsx`，再转发到 `src/app/
 - 筛选工具栏的尺寸与表面只在 `surface-tokens.css` 的 `.tp-surface .tp-list-toolbar` 定义，并放在 `@layer components`。旧面板样式显式排除这个类，API / UI / 测试单页面只保留内部排布。
 - 全局层样式入口是 `app/styles/theme.css`，按顺序导入 `layout.css`、`shell.css`、`shell-header.css`、`antd-overrides.css`、`action-buttons.css`、`theme.css`；结构门禁会拦截 `src/App.css` 重新出现。
 - 接口库列表、软件仓库树与共用的方法签在 `interface-library.module.css`；详情、编辑器深层 AntD 规则与 OpenAPI 导入标签间距在 `interface-detail.module.css`。页面根与 Modal/Drawer 根挂两个 `.scope`；布局、树节点、仓库表格、编辑器面板、导入步骤与结果由组件 utility 负责。
-- UI 测试集详情的顶栏、板面、React Flow 深层皮肤归 `ui-detail-shell.module.css`，右栏卡片原语归 `shared/components/RunCard.tsx`，步骤编辑器与测试集抽屉的 Ant Design 深层结构归 `ui-suite.module.css`；页面根挂 `ui-detail-shell` 与 `ui-suite` 两个 Module 的作用域。
+- UI 测试集详情由 `UiSuiteCaseInspector` 提供「步骤编辑」和「调试结果」。调试页顶部为 `UiDebugRunStrip`，下方的 `UiDebugReplayStage` 与 `UiDebugSideInspector` 分栏显示，点击日志或切换回放步骤时同步选中。页面与步骤表单的深层样式分别归 `ui-detail-shell.module.css` 和 `ui-suite.module.css`。
 - 迭代与需求工作台由 `ProjectsPage` 组织，左栏为 `SprintTimelineSidebar` 和 `SprintTimelineCard`，右栏使用 `SprintWorkspaceToolbar` 切换 `RequirementCards` 和 `SprintEmbeddedDashboard`。与迭代详情共享的图表和 Ant Design 深层样式位于 `sprint-overview.module.css`。
 
 列表规格由 `app/styles/listSurfaceConsistency.test.ts` 验证，运行操作的缓存与草稿保护由 `ai-testing/components/GeneratedCasesReviewView.test.tsx` 等页面回归验证。涉及按钮层优先级的变更需用浏览器核对；jsdom 不能模拟 CSS layer 的完整级联，`listPanelConsistency` / `listSurfaceConsistency` 在注入共享 CSS 前用 `src/test/unwrapCssLayer.ts` 解包 `components` layer。

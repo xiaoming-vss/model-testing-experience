@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
 from testing_agent.modules.generation.handlers import api_interface_config, api_interface_match
 from testing_agent.modules.generation.handlers.generation_candidate_workflow import (
@@ -9,16 +9,17 @@ from testing_agent.modules.generation.handlers.generation_candidate_workflow imp
     get_current_stage,
     get_functional_review_draft,
     import_current_stage,
-    import_ui_surface_elements,
     initialize_candidate_chain,
     preview_candidate_adoption,
     preview_current_import,
     preview_ui_import,
+    retry_recorded_ui,
     revise_candidate_stage,
     run_candidate_stage,
+    run_recorded_ui,
+    stream_recorded_ui_live,
 )
 from testing_agent.modules.generation.handlers.generation_candidates import (
-    check_ui_candidate_source,
     derive_generation_candidate,
     dispose_generation_candidate,
     edit_generation_candidate,
@@ -30,7 +31,6 @@ from testing_agent.modules.generation.handlers.generation_candidates import (
     run_current_candidate_relations,
 )
 from testing_agent.modules.generation.handlers.generation_chain import (
-    check_ui_generation_source,
     get_generation_chain_view,
     get_generation_chains,
     get_ui_generation_source_options,
@@ -105,7 +105,6 @@ from testing_agent.schemas.generation_candidates import (
 from testing_agent.schemas.generation_chain import (
     GenerationChainOverview,
     GenerationChainView,
-    UiGenerationSourceCheck,
     UiGenerationSourceOptions,
 )
 from testing_agent.schemas.requirement import (
@@ -115,7 +114,6 @@ from testing_agent.schemas.requirement import (
     RequirementResponse,
 )
 from testing_agent.schemas.requirement_design import RequirementDesignResponse
-from testing_agent.schemas.ui_element import UiSurfaceElementImportResult
 
 router = APIRouter()
 
@@ -200,14 +198,6 @@ router.get(
     "/requirements/{requirement_id}/generation/ui/source-options",
     response_model=ApiResponse[UiGenerationSourceOptions],
 )(get_ui_generation_source_options)
-router.post(
-    "/requirements/{requirement_id}/generation/ui/source-check",
-    response_model=ApiResponse[UiGenerationSourceCheck],
-)(check_ui_generation_source)
-router.post(
-    "/requirements/{requirement_id}/generation/ui/stages/ui_surface/current/element-library-import",
-    response_model=ApiResponse[UiSurfaceElementImportResult],
-)(import_ui_surface_elements)
 router.get(
     "/requirements/{requirement_id}/generation/{kind}",
     response_model=ApiResponse[GenerationChainView],
@@ -281,6 +271,18 @@ router.post(
     response_model=ApiResponse[CandidateRunResult],
 )(run_candidate_stage)
 router.post(
+    "/requirements/{requirement_id}/generation/ui/recorded-runs",
+    response_model=ApiResponse[CandidateRunResult],
+)(run_recorded_ui)
+router.post(
+    "/requirements/{requirement_id}/generation/ui/recorded-runs/{candidate_id}/retry-cases",
+    response_model=ApiResponse[CandidateRunResult],
+)(retry_recorded_ui)
+router.get(
+    "/requirements/{requirement_id}/generation/ui/recorded-runs/{attempt_id}/live-stream",
+    response_class=StreamingResponse,
+)(stream_recorded_ui_live)
+router.post(
     "/requirements/{requirement_id}/generation/{kind}/stages/{stage}/adoption/check",
     response_model=ApiResponse[AdoptionCheck],
 )(preview_candidate_adoption)
@@ -308,10 +310,6 @@ router.get(
     "/requirements/{requirement_id}/generation/{kind}/stages/{stage}/candidates/{candidate_id}",
     response_model=ApiResponse[CandidateDetailView],
 )(get_generation_candidate)
-router.post(
-    "/requirements/{requirement_id}/generation/ui/stages/{stage}/candidates/{candidate_id}/source-check",
-    response_model=ApiResponse[UiGenerationSourceCheck],
-)(check_ui_candidate_source)
 router.get(
     "/requirements/{requirement_id}/generation/function/relations/current",
     response_model=ApiResponse[CandidateRelationsView],

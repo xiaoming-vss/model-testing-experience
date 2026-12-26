@@ -1,9 +1,9 @@
 # ADR 0047 已采用的 UI 元素盘点可批量导入元素库
 
-- 状态：已接受
+- 状态：已取代
 - 日期：2026-12-03
 - 取代：—
-- 被取代：—
+- 被取代：[ADR 0096](0096-single-stage-browser-use-ui-recording.md)
 - 关联：[ADR 0033](0033-software-repository-ui-element-library.md)、[ADR 0041](0041-source-first-ui-surface-verification.md)
 
 ## 背景

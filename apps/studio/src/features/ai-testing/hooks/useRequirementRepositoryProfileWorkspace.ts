@@ -12,7 +12,6 @@ import { profileCandidatesApi } from '../api/profileCandidates.api'
 import { repositoryProfileApi } from '../api/repositoryProfile.api'
 import { isApiCaseGenerateTaskRunInProgress } from '../utils/taskStatus'
 import type { ExecutionConfigResult } from './useExecutionConfig'
-import { usePersonalConnectionChoice } from '@/features/ai-testing/hooks/usePersonalConnectionChoice'
 import type { RepositoryProfile, RepositoryProfileTaskRun, RepositoryProfileCandidateView } from '../types'
 
 const LATEST_RUN_PAGE_SIZE = 1
@@ -63,7 +62,6 @@ export function useRequirementRepositoryProfileWorkspace(
   })
   const currentMaterialAvailable = Boolean(currentMaterialQuery.data?.candidateId && !currentMaterialQuery.data.invalidatedAt)
   const [runModalOpen, setRunModalOpen] = useState(false)
-  const personalGitlab = usePersonalConnectionChoice()
 
   const bindingsQuery = useQuery({
     queryKey: ['requirementSoftwareRepositories', requirementId],
@@ -311,7 +309,6 @@ export function useRequirementRepositoryProfileWorkspace(
     runModalOpen,
     openRunModal: () => setRunModalOpen(true),
     closeRunModal: () => setRunModalOpen(false),
-    personalGitlab,
   }
 }
 

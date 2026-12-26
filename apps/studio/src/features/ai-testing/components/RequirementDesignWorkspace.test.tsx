@@ -15,9 +15,6 @@ import type { ListResponse } from '@/shared/api/request'
 import { RequirementDesignWorkspace } from './RequirementDesignWorkspace'
 
 vi.mock('@/domain/projects/hooks/useProjectAccess', () => ({ useProjectAccess: () => ({ can: () => true }) }))
-vi.mock('@/features/ai-testing/hooks/usePersonalConnectionChoice', () => ({
-  usePersonalConnectionChoice: () => ({ choose: async () => 'gl-1', forRequirement: async () => ({}), dialog: null }),
-}))
 vi.mock('../api/generationChain.api', () => ({
   generationChainApi: {
     overview: vi.fn(), chain: vi.fn(),
@@ -31,7 +28,7 @@ function listPayload<T>(items: T[]): ListResponse<T> {
 function chainWith(kind: GenerationChain['kind'], label: string, configured: boolean): GenerationChain {
   return {
     kind, label, configured, taskId: configured ? `task-${kind}` : undefined, runId: configured ? `run-${kind}` : undefined,
-    active: false, busy: false, sourceChanged: false, pendingCandidateCount: configured ? 1 : 0,
+    active: false, busy: false, pendingCandidateCount: configured ? 1 : 0,
     stages: configured ? [{
       stage: 'extracting_text', label: '材料整理', order: 0, state: 'draft', upstreamStages: [],
     }] : [{ stage: 'generate', label: '首阶段', order: 0, state: 'not_started', upstreamStages: [] }],

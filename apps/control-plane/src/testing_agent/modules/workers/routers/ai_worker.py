@@ -6,21 +6,28 @@ from testing_agent.api.deps import verify_worker_token
 from testing_agent.modules.workers.handlers.ai_worker import (
     claim_task,
     complete_task,
+    create_ui_draft,
     get_checkpoint_receipt,
     get_snapshot,
+    get_ui_draft,
     gitlab_credentials,
     heartbeat,
     llm_credentials,
     mark_started,
     report_progress,
+    report_ui_live_preview,
     requirement_document,
     requirement_image,
+    resolve_ui_environment,
     revision_attachment,
     submit_checkpoint,
     ui_surface_browser,
 )
 from testing_agent.modules.workers.handlers.worker_skills import skill_file, skill_manifest
 from testing_agent.schemas.stored_file import FileDownloadTicket
+from testing_agent.schemas.ui_draft_replay import UiDraftCreated, UiDraftResult
+from testing_agent.schemas.ui_recorded_live import UiRecordedLivePreviewAck
+from testing_agent.schemas.ui_variables import ResolveUiRunVariablesResponse
 from testing_agent.schemas.workers import (
     AiCheckpointAck,
     AiCheckpointRequest,
@@ -60,6 +67,14 @@ router.get(
     responses={200: {"content": {"application/json": {}}}},
 )(requirement_document)
 router.get("/tasks/{task_id}/ui-surface-browser")(ui_surface_browser)
+router.post("/tasks/{task_id}/ui-draft-replay", response_model=UiDraftCreated)(create_ui_draft)
+router.get("/tasks/{task_id}/ui-draft-replay/{run_id}", response_model=UiDraftResult)(get_ui_draft)
+router.post(
+    "/tasks/{task_id}/ui-env-variables/resolve", response_model=ResolveUiRunVariablesResponse
+)(resolve_ui_environment)
+router.post("/tasks/{task_id}/live-preview", response_model=UiRecordedLivePreviewAck)(
+    report_ui_live_preview
+)
 router.patch("/tasks/{task_id}/progress", status_code=204)(report_progress)
 router.post(
     "/tasks/{task_id}/checkpoints/{stage}",

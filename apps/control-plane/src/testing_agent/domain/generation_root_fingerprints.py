@@ -12,7 +12,7 @@ RootKind = Literal[
     "requirement_document",
     "api_interfaces",
     "api_match_confirmation",
-    "ui_repository_cases",
+    "ui_recorded_cases",
     "api_interface_config_scope",
 ]
 
@@ -135,29 +135,23 @@ def fingerprint_root_input(kind: RootKind, source: dict[str, Any]) -> RootSnapsh
         }
         if context.get("scopeDigest") not in (None, _hash(payload)):
             raise IncompleteRootInput("confirmed API scope digest differs")
-    elif kind == "ui_repository_cases":
+    elif kind == "ui_recorded_cases":
         resource_id = _text(source.get("taskId"))
         repository = source.get("sourceRepository")
-        material = source.get("uiSurfaceMaterial")
+        browser_only = repository is None
         cases = source.get("functionalCases", [])
         batch = _text(source.get("uiSourceBatchId")) or None
         if (
             not resource_id
             or not _text(source.get("requirementId"))
-            or not isinstance(repository, dict)
+            or (not browser_only and not isinstance(repository, dict))
             or not isinstance(cases, list)
-            or (
-                not cases
-                and not (
-                    isinstance(material, dict)
-                    and material.get("candidateId")
-                    and material.get("contentToken")
-                    and isinstance(material.get("content"), dict)
-                )
-            )
+            or not cases
+            or source.get("uiWorkflowVersion") != "ui_recorded/1.0"
             or not batch
-            or any(
-                not _text(repository.get(key))
+            or not browser_only
+            and any(
+                not _text((repository or {}).get(key))
                 for key in ("repositoryId", "instanceUrl", "pathWithNamespace", "branch", "commit")
             )
             or any(not isinstance(item, dict) or not _text(item.get("caseId")) for item in cases)
@@ -167,14 +161,21 @@ def fingerprint_root_input(kind: RootKind, source: dict[str, Any]) -> RootSnapsh
         if len(ids) != len(set(ids)):
             raise IncompleteRootInput("selected UI cases are duplicated")
         payload = {
-            "repository": {
-                key: repository.get(key) or ""
+            "repository": None
+            if browser_only
+            else {
+                key: (repository or {}).get(key) or ""
                 for key in ("repositoryId", "instanceUrl", "pathWithNamespace", "branch", "commit")
             },
             "functionalCases": cases,
         }
-        if material:
-            payload["uiSurfaceMaterial"] = material
+        if not _text(source.get("environmentId")) or source.get("writeMode") not in (
+            "read_only",
+            "allow_write",
+        ):
+            raise IncompleteRootInput("UI recording requires active cases and a test environment")
+        payload["environmentId"] = source["environmentId"]
+        payload["writeMode"] = source["writeMode"]
     else:
         raise IncompleteRootInput("unsupported root input")
     content_hash = _hash(payload)
@@ -214,6 +215,8 @@ def fingerprint_generation_basis(
         raise IncompleteRootInput("generation basis is incomplete")
     source = deepcopy(source)
     config = deepcopy(config)
+    if source.get("uiWorkflowVersion") == "ui_recorded/1.0":
+        config.pop("uiRecordedCases", None)
     for key in (
         "runId",
         "attemptId",

@@ -12,7 +12,7 @@ import { requirementDesignApi } from '../api/requirementDesign.api'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { useGenerationInitialization, useRequirementGenerationChain } from '../hooks/useRequirementGenerationChain'
 import { useRequirementRepositoryProfileWorkspace } from '../hooks/useRequirementRepositoryProfileWorkspace'
-import { useUiGenerationSourceOptions, useUiGenerationSourceSnapshot } from '../hooks/useUiGenerationSourceOptions'
+import { useUiGenerationSourceOptions } from '../hooks/useUiGenerationSourceOptions'
 import type { GenerationChain, GenerationChainKind, GenerationChainStage } from '../api/generationChain.api'
 import { FunctionalReviewDraft } from './FunctionalReviewDraft'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
@@ -91,8 +91,6 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
   }, [readingOpen])
   const chains = useMemo(() => overview.data?.chains ?? [], [overview.data?.chains])
   const sourceChain = chains.find(item => item.kind === sourceSelected)
-  const showUiSourceSnapshot = inspectorOpen && sourceSelected === 'ui' && Boolean(sourceChain?.runId)
-  const uiSourceSnapshot = useUiGenerationSourceSnapshot(requirementId, showUiSourceSnapshot)
   const { initializing, initializationError, retryInitialization } = useGenerationInitialization(requirementId, canWrite, overview)
   const visibleChains = laneOrder.map(kind => chains.find(item => item.kind === kind)).filter(Boolean) as GenerationChain[]
   const selectStage = (kind: GenerationChainKind, entry: GenerationChainStage) => {
@@ -231,10 +229,9 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
       onOpenStage={openStageContent} onOpenSpecial={openSpecial} onOpenProfileTab={openProfileHub} onInitialize={retryInitialization} /></div>      <GenerationArtifactFrame hideHeader open={documentOpen} title="需求文档" onCancel={() => closeReading(() => setDocumentOpen(false))}
         className="generation-chain-document">{documentPreview}</GenerationArtifactFrame>
       <GenerationChainModal inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer} workspace={workspace} requirementId={requirementId} requirementName={requirementName} projectId={projectId} actorId={actorId} open={modalOpen}
-        uiSourceOptions={uiSourceOptionsState} onOpenProfile={openProfileGuide} extractionTarget={extractionAttempt}
+        uiSourceOptions={uiSourceOptionsState} extractionTarget={extractionAttempt}
         onOpenExtraction={target => openStageContent('api', extractionStageEntry(chains), undefined, target)}
         onOpenConfig={() => openProfileHub('match', originRef.current)}
-        chooseGitlab={profileWorkspace.personalGitlab.choose} gitlabDialog={profileWorkspace.personalGitlab.dialog}
         onClose={leaveReading} onOpenUiSource={() => selectSource('ui', originRef.current)} />
       <RepositoryProfileHubWorkspace open={profileReadingOpen} activeTab={profileHubTab} onTabChange={setProfileHubTab}
         onClose={closeProfileReading} actorId={actorId} projectId={projectId} requirementId={requirementId}
@@ -257,8 +254,6 @@ export function RequirementGenerationPanorama({ actorId, requirementId, requirem
           {sourceSelected === 'ui' ? <UiGenerationSourcePanel key={requirementId} projectId={projectId}
             sourceOptions={uiSourceOptionsState} canWrite={canWrite}
             busy={Boolean(sourceChain?.busy || sourceChain?.stages.some(item => item.state === 'running'))}
-            existingSource={showUiSourceSnapshot ? uiSourceSnapshot.data : undefined}
-            snapshotLoading={showUiSourceSnapshot && uiSourceSnapshot.isPending}
             onOpenCandidate={() => { void openUiCandidateStage(requirementId, uiConfigurationRequestId, sourceChain, overview.refetch, entry => openStageContent('ui', entry)) }}
             onOpenProfile={openProfileGuide} /> : null}
           {!extractionReading && activeChain?.kind === 'api' && activeStage?.blockedReason ? <section className="gc-inspector-section">
@@ -296,7 +291,7 @@ async function openUiCandidateStage(
     const result = await refetchOverview()
     if (result.error) throw result.error
     const uiChain = result.data?.chains.find(item => item.kind === 'ui')
-    const entry = uiChain?.stages.find(item => item.stage === 'ui_surface')
+    const entry = uiChain?.stages.find(item => item.stage === 'ui_yaml')
     if (!uiChain?.candidateMode || !entry) throw new Error('UI 候选工作区尚未就绪，请刷新后重试')
     onOpen(entry)
   } catch (error) {

@@ -67,7 +67,7 @@ def seed_import_graph(sync):
 
 
 def seed_api_or_ui_import_graph(sync, kind, output):
-    """Make an aligned three-stage branch with server-verifiable source snapshots."""
+    """Make an aligned candidate chain with server-verifiable source snapshots."""
     from testing_agent.domain.generation_content_hash import generation_content_hash
     from testing_agent.domain.generation_root_fingerprints import (
         fingerprint_generation_basis,
@@ -84,11 +84,7 @@ def seed_api_or_ui_import_graph(sync, kind, output):
     )
 
     task_id = f"{kind}-task"
-    stages = (
-        ("interface_extract", "api_design", "generate")
-        if kind == "api"
-        else ("ui_surface", "ui_design", "ui_yaml")
-    )
+    stages = ("interface_extract", "api_design", "generate") if kind == "api" else ("ui_yaml",)
     source = {"taskId": task_id, "requirementId": "req", "instruction": ""}
     if kind == "api":
         source.update(
@@ -111,11 +107,32 @@ def seed_api_or_ui_import_graph(sync, kind, output):
                 },
                 "functionalCases": [{"caseId": "functional-case"}],
                 "uiSourceBatchId": "batch",
-                "uiWorkflowVersion": "ui_three_stage/1.0",
+                "uiWorkflowVersion": "ui_recorded/1.0",
+                "environmentId": "env",
+                "writeMode": "read_only",
             }
         )
-        root = fingerprint_root_input("ui_repository_cases", source)
+        root = fingerprint_root_input("ui_recorded_cases", source)
     snapshot = {"source": source, "config": {}}
+    if kind == "ui":
+        import yaml
+
+        snapshot["config"]["uiRecordedCases"] = {
+            "schemaVersion": "ui_recorded_cases/1.0",
+            "environmentId": "env",
+            "writeMode": "read_only",
+            "cases": [
+                {
+                    **item,
+                    "functionCaseId": "functional-case",
+                    "functionCaseTitle": "Login",
+                    "coverage": "full",
+                    "status": "verified",
+                    "replay": {"status": "success"},
+                }
+                for item in yaml.safe_load(output)
+            ],
+        }
     sync.add(
         AiGenerateTask(
             task_id=task_id,
@@ -140,7 +157,7 @@ def seed_api_or_ui_import_graph(sync, kind, output):
     sync.flush()
     nodes = []
     for index, stage in enumerate(stages):
-        parents = nodes if index == 2 else nodes[-1:]
+        parents = nodes if stage == stages[-1] else nodes[-1:]
         closure = resolve_source_closure(
             requirement_id="req",
             selected_snapshot_ids=tuple(item.snapshot_id for item in parents),
@@ -196,7 +213,7 @@ def seed_api_or_ui_import_graph(sync, kind, output):
                 for item in parents
             ],
         )
-        content, fmt = (output, "yaml") if index == 2 else ('{"value": 1}', "json")
+        content, fmt = (output, "yaml") if stage == stages[-1] else ('{"value": 1}', "json")
         content_hash = generation_content_hash(content, fmt)
         node = StageSnapshot(
             "req",

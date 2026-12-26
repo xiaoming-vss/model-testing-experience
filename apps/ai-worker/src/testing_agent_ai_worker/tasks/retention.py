@@ -241,24 +241,6 @@ def sweep_model_artifacts(workspaces: Path, now: datetime) -> None:
                 _remove_artifact(directory)
             else:
                 retained.append((expires, size, directory))
-        # Older UI releases left successful surface copies and unmarked advisory review logs.
-        for path in diagnostics.glob("ui_surface/*/artifact.json"):
-            if path.resolve() == path and path.is_file():
-                _remove_artifact(path)
-        for path in diagnostics.glob("ui_yaml/*/missing-review/attempt-*.json"):
-            if path.resolve() != path or (path.parent / ".retain-until").exists():
-                continue
-            try:
-                info = path.stat()
-                expires = datetime.fromtimestamp(info.st_mtime, UTC) + timedelta(
-                    hours=RETENTION_HOURS
-                )
-                if expires <= now or info.st_size > MAX_DIAGNOSTIC_BYTES:
-                    _remove_artifact(path)
-                else:
-                    retained.append((expires, info.st_size, path))
-            except OSError:
-                continue
         candidates = {path.parent for path in diagnostics.rglob("attempt-*.json")}
         candidates.update(path.parent for path in diagnostics.rglob(".active"))
         for directory in candidates:

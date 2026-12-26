@@ -12,13 +12,13 @@
 
 ## UI 生成消费方式
 
-- UI 生成读取成功画像版本中的仓库角色和冻结 `headCommit`，用户确认一个 `frontend/fullstack` 仓库后，控制面把仓库 pin 复制进 `ui_surface` 首阶段快照，不引用画像运行记录。
+- [UI 录制生成](../control-plane/ui-recorded-generation.md)默认可直接使用浏览器。仅在绑定源码时通过 `source-options` 选择当前采用画像中的一个 `frontend/fullstack` 仓库，控制面把仓库和提交冻结到 `ui_yaml` 的输入快照。
 - `profile` commit 模式使用画像冻结的 `headCommit`；`latest` 模式在启动时解析分支最新 HEAD 并冻结为具体 SHA。
-- Worker 通过 `gitlabCredentialsUrl` 获取**本次 UI 发起人**的个人 GitLab 凭据，只 clone 这一个仓库的冻结 commit，整个仓库作为三阶段共用的源码根；检出后删除 `.git`，不把 token 写入 remote URL、`.git/config`、日志或 prompt。
+- Worker 通过 `gitlabCredentialsUrl` 获取**本次 UI 发起人**的个人 GitLab 凭据，只 clone 这一个仓库的冻结 commit；检出后删除 `.git`，不把 token 写入 remote URL、`.git/config`、日志或 prompt。
 - 仓库 checkout 使用 `[ui_generation]` 的 `git_timeout_seconds`、`workspace_retention_hours`、`max_repo_size_mb` 和 `max_repo_files`；成功后清理工作区，失败保留诊断窗口。
 - 画像的职责摘要、技术栈、证据和整体总结只用于选择仓库和来源追溯，不注入 UI 生成 prompt。
 
-UI 生成只使用仓库 pin；历史 ZIP 来源的归档下载路径已随旧数据清理删除。
+未选择仓库时无需画像、GitLab 授权或源码检出。
 
 ## 工作区
 

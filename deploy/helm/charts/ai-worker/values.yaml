@@ -44,7 +44,8 @@ config:
 
   ui_generation:
     browser_exploration_seconds: 900
-    browser_max_states: 12
+    browser_use_vision: true
+    browser_use_max_steps: 60
     browser_ignore_https_errors: false
     browser_executable_path: ""
   logging:

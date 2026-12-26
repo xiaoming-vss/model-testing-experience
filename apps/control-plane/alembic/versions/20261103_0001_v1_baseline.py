@@ -2367,8 +2367,7 @@ def upgrade() -> None:
                 "al_test_case_verification/re"
                 "quirement_analysis/case_name"
                 "s/detailed_cases/interface_e"
-                "xtract/api_design/generate/u"
-                "i_surface/ui_design/ui_yaml/"
+                "xtract/api_design/generate/ui_yaml/"
                 "perf_scenarios/perf_plans/pe"
                 "rf_cases"
             ),
@@ -3061,7 +3060,7 @@ def upgrade() -> None:
             "ui_browser_credentials",
             sa.Text(),
             nullable=True,
-            comment="当前 UI 元素采集尝试的加密浏览器凭据，终止时清除",
+            comment="当前 UI 录制尝试的加密浏览器凭据，终止时清除",
         ),
         sa.Column("revision_instruction", sa.Text(), nullable=True, comment="本次修订指令"),
         sa.Column(
@@ -5101,7 +5100,12 @@ def upgrade() -> None:
         ),
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False, comment="数据库内部主键"),
         sa.Column("run_id", sa.String(length=64), nullable=False, comment="运行业务标识"),
-        sa.Column("case_id", sa.String(length=64), nullable=False, comment="测试用例业务标识"),
+        sa.Column(
+            "case_id",
+            sa.String(length=64),
+            nullable=True,
+            comment="测试用例业务标识，AI 草稿回放时为空",
+        ),
         sa.Column(
             "suite_id",
             sa.String(length=64),
@@ -5160,7 +5164,7 @@ def upgrade() -> None:
             "trigger_type",
             sa.String(length=20),
             nullable=False,
-            comment="运行触发方式：manual/live_debug",
+            comment="运行触发方式：manual/live_debug/ai_draft_replay",
         ),
         sa.Column(
             "status",
@@ -5625,8 +5629,7 @@ def upgrade() -> None:
                 "/requirement_analysis/case_n"
                 "ames/detailed_cases/interfac"
                 "e_extract/api_design/generat"
-                "e/ui_surface/ui_design/ui_ya"
-                "ml/perf_scenarios/perf_plans"
+                "e/ui_yaml/perf_scenarios/perf_plans"
                 "/perf_cases"
             ),
         ),
@@ -5906,8 +5909,7 @@ def upgrade() -> None:
                 "requirement_analysis/case_na"
                 "mes/detailed_cases/interface"
                 "_extract/api_design/generate"
-                "/ui_surface/ui_design/ui_yam"
-                "l/perf_scenarios/perf_plans/"
+                "/ui_yaml/perf_scenarios/perf_plans/"
                 "perf_cases"
             ),
         ),

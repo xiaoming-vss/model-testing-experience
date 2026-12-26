@@ -10,6 +10,4 @@ FIELDS = {
     "interface_extract": "apiExtraction",
     "api_design": "apiDesign",
     "relation_analysis": "caseRelations",
-    "ui_surface": "uiSurface",
-    "ui_design": "uiDesign",
 }

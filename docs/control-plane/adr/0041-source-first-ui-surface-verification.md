@@ -1,9 +1,9 @@
 # ADR 0041 首阶段源码盘点优先，DOM 只做核验与补采
 
-- 状态：已接受
+- 状态：已取代
 - 日期：2026-11-30
 - 取代：[ADR 0040](0040-ui-element-state-inventory.md)
-- 被取代：—
+- 被取代：[ADR 0096](0096-single-stage-browser-use-ui-recording.md)
 - 关联：[ADR 0033](0033-software-repository-ui-element-library.md)、[ADR 0039](0039-requirement-driven-ui-element-checklist.md)
 
 ## 背景

@@ -52,6 +52,29 @@ LOGGER = logging.getLogger(__name__)
 PROTOCOL_CAPABILITIES = ("lease-proof-v1", "checkpoint-receipt-v1", "heartbeat-ack-v1")
 
 
+def _recorded_metadata(run: dict[str, Any]) -> dict[str, Any]:
+    if run.get("uiWorkflowVersion") != "ui_recorded/1.0":
+        return {}
+    environment = run.get("uiEnvironment") or run
+    names = environment.get("variableNames") or [
+        item.get("name") for item in environment.get("variables") or [] if isinstance(item, dict)
+    ]
+    return {
+        "uiDraftReplayUrl": run.get("uiDraftReplayUrl"),
+        "uiEnvVariablesResolveUrl": run.get("uiEnvVariablesResolveUrl"),
+        "uiLivePreviewUrl": run.get("uiLivePreviewUrl"),
+        "writeMode": run.get("writeMode", "read_only"),
+        "retryCaseIds": run.get("retryCaseIds") or [],
+        "preservedCases": run.get("preservedCases") or [],
+        "uiEnvironment": {
+            "environmentId": environment.get("environmentId") or environment.get("id"),
+            "environmentName": environment.get("environmentName") or environment.get("name"),
+            "baseUrl": environment.get("baseUrl"),
+            "variableNames": [name for name in names if isinstance(name, str)],
+        },
+    }
+
+
 def parse_gitlab_credentials(payload: dict[str, Any] | None) -> list[GitlabCredentials]:
     """解析 gitlab-credentials 端点响应。
 
@@ -305,10 +328,10 @@ class HttpClaimTaskSource:
                     "workflowVersion": snapshot_task.workflow_version,
                     "uiWorkflowVersion": (raw_snapshot.get("run") or {}).get("uiWorkflowVersion"),
                     "apiWorkflowVersion": (raw_snapshot.get("run") or {}).get("apiWorkflowVersion"),
-                    "uiSurfaceMaterial": (raw_snapshot.get("run") or {}).get("uiSurfaceMaterial"),
                     "uiSurfaceBrowserUrl": (raw_snapshot.get("run") or {}).get(
                         "uiSurfaceBrowserUrl"
                     ),
+                    **_recorded_metadata(raw_snapshot.get("run") or {}),
                     "functionalCases": (raw_snapshot.get("run") or {}).get("functionalCases", []),
                     "documentFilename": (raw_snapshot.get("run") or {}).get("documentFilename", ""),
                     "documentFileId": (raw_snapshot.get("run") or {}).get("documentFileId", ""),

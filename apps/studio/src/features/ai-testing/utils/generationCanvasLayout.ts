@@ -12,7 +12,7 @@ export const positions: Record<GenerationChainKind, { x: number; y: number; widt
   requirement_analysis: { x: 360, y: -28, width: 560 },
   function: { x: 1130, y: -228, width: 600 },
   api: { x: 1540, y: 122, width: 504 },
-  ui: { x: 1230, y: 502, width: 504 },
+  ui: { x: 1230, y: 502, width: 206 },
   perf: { x: 1610, y: 902, width: 504 },
 }
 export const stageInset = 20
@@ -31,8 +31,8 @@ export const analysisStagePositions: Record<string, { x: number; y: number }> = 
 }
 export const profilePosition = { x: 250, y: 196 }
 export const historyInputHandle = 'history-input'
-// API / UI / 性能三阶段链路外框向右加宽、向下加高，阶段卡片交错排布。
-const staggeredKinds = new Set<GenerationChainKind>(['api', 'ui', 'perf'])
+// API / 性能三阶段链路外框向右加宽、向下加高，阶段卡片交错排布。
+const staggeredKinds = new Set<GenerationChainKind>(['api', 'perf'])
 export const staggeredExtraWidth = 96
 export const staggeredGroupHeight = 280
 export const compactGroupHeight = 144
@@ -86,7 +86,7 @@ export function resolveCanvasEdgePath(route: CanvasEdgeRoute, { sourceX, sourceY
       return `M ${sourceX} ${sourceY} C ${sourceX + dx * 0.29} ${sourceY - lift} ${targetX - dx * 0.29} ${targetY - lift} ${targetX} ${targetY}`
     }
     case 'profile-ui': {
-      // 仓库画像底部外弧（始终位于性能内弧上方），C1 连续平滑接入 UI 首阶段。
+      // 仓库画像底部外弧（始终位于性能内弧上方），C1 连续平滑接入 UI 录制生成。
       if (dx <= 0 || dy <= 0) return null
       const c2x = sourceX + dx * 0.367
       const c2y = sourceY + dy * 0.229

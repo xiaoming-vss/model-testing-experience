@@ -22,7 +22,7 @@ from testing_agent.models.worker_task import WorkerTask
 from testing_agent.repositories.function_test_case import FunctionTestCaseRepository
 from testing_agent.repositories.functional_feedback import adopted_feedback
 from testing_agent.repositories.generation_candidate_storage import candidate_stage_scope
-from testing_agent.schemas.generation_candidates import CandidateRunRequest
+from testing_agent.schemas.generation_candidates import CandidateRunRequest, RecordedDispatch
 from testing_agent.schemas.requirement_design import DesignKind
 from testing_agent.services.generation_candidate_snapshot import (
     build_candidate_input_snapshot,
@@ -112,30 +112,18 @@ async def dispatch_candidate_stage(
         raise ErrBadRequest()
     if stage in HISTORICAL_STAGES and request.generation_mode != "current":
         raise SourceClosureError("source_conflict")
-    if (request.refresh_inputs or request.function_case_ids is not None) and (
-        kind != "ui" or stage != "ui_surface"
+    if kind == "ui" and (
+        stage != "ui_yaml"
+        or not isinstance(request, RecordedDispatch)
+        or source.get("uiWorkflowVersion") != "ui_recorded/1.0"
     ):
         raise ErrBadRequest()
-    if (
-        (request.perf_repository_ids and stage != "perf_scenarios")
-        or (
-            stage == "perf_scenarios"
-            and bool(request.perf_repository_ids) != bool(request.source_profile_candidate_id)
-        )
-        or (
-            (
-                request.source_repository_id
-                or (stage != "perf_scenarios" and request.source_profile_candidate_id)
-            )
-            and (kind != "ui" or stage != "ui_surface")
-        )
-    ):
-        raise ErrBadRequest()
-    if request.ui_surface_browser is not None and (kind, stage) != ("ui", "ui_surface"):
+    if stage == "perf_scenarios":
+        if bool(request.perf_repository_ids) != bool(request.source_profile_candidate_id):
+            raise ErrBadRequest()
+    elif request.perf_repository_ids or request.source_profile_candidate_id:
         raise ErrBadRequest()
     if request.gitlab_connection_id and kind != "ui" and stage != "perf_scenarios":
-        raise ErrBadRequest()
-    if request.source_commit_mode != "profile" and (kind != "ui" or stage != "ui_surface"):
         raise ErrBadRequest()
     signature = candidate_request_signature(
         requirement_id=task.requirement_id, kind=kind, stage=stage, request=request
@@ -194,10 +182,13 @@ async def dispatch_candidate_stage(
         )
         if reused:
             raise ErrBadRequest()
-        if request.ui_surface_browser is not None:
+        if isinstance(request, RecordedDispatch) and (
+            note := request.recorded.ephemeral_login_note
+        ):
+            credentials = {"url": source["baseUrl"], "loginNote": note.get_secret_value()}
             cipher = IntegrationCredentialCipher(get_settings().integration_key)
             attempt.ui_browser_credentials = cipher.encrypt(
-                json.dumps(request.ui_surface_browser.secret_payload(), ensure_ascii=False)
+                json.dumps(credentials, ensure_ascii=False)
             )
         return CandidateDispatchResult(attempt, False)
 

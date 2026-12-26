@@ -116,12 +116,8 @@ STAGE_DEFINITIONS = {
         ),
     },
     "ui": {
-        "ui_surface": StageDefinition("UI 元素盘点", "uiSurface", continuation="ui_design"),
-        "ui_design": StageDefinition(
-            "UI 用例设计", "uiDesign", ("ui_surface",), continuation="ui_yaml"
-        ),
         "ui_yaml": StageDefinition(
-            "用例 YAML", "resultYaml", ("ui_surface", "ui_design"), final=True, json_artifact=False
+            "UI 录制生成", "resultYaml", (), final=True, json_artifact=False
         ),
     },
 }

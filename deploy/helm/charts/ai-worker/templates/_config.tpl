@@ -59,7 +59,8 @@ workspace_retention_hours = 24
 max_repo_size_mb = 500
 max_repo_files = 200000
 browser_exploration_seconds = {{ float64 .Values.config.ui_generation.browser_exploration_seconds }}
-browser_max_states = {{ int64 .Values.config.ui_generation.browser_max_states }}
+browser_use_vision = {{ .Values.config.ui_generation.browser_use_vision }}
+browser_use_max_steps = {{ int64 .Values.config.ui_generation.browser_use_max_steps }}
 browser_ignore_https_errors = {{ .Values.config.ui_generation.browser_ignore_https_errors }}
 browser_executable_path = {{ .Values.config.ui_generation.browser_executable_path | toJson }}
 

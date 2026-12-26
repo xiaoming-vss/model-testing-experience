@@ -84,3 +84,33 @@ async def direct_attempt_rows(session: AsyncSession, attempt_id: str, task_id: s
             ).all()
         )
     return attempt, stage, task, imports, candidate, review
+
+
+async def recorded_ui_attempt_access(
+    session: AsyncSession, requirement_id: str, attempt_id: str
+) -> tuple[str, bool] | None:
+    """Return (project_id, is_active) for a recorded UI generation attempt under requirement."""
+    row = (
+        await session.execute(
+            select(AiGenerationAttempt, AiGenerationStage, AiGenerateTask)
+            .join(AiGenerationStage, AiGenerationStage.id == AiGenerationAttempt.stage_id)
+            .join(AiGenerateTask, AiGenerateTask.task_id == AiGenerationStage.task_id)
+            .join(
+                RequirementGenerationChain,
+                RequirementGenerationChain.task_id == AiGenerateTask.task_id,
+            )
+            .where(
+                AiGenerationAttempt.id == attempt_id,
+                AiGenerateTask.requirement_id == requirement_id,
+                AiGenerationStage.stage == "ui_yaml",
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    attempt, _stage, task = row
+    source = (attempt.input_snapshot_json or {}).get("source") or {}
+    if source.get("uiWorkflowVersion") != "ui_recorded/1.0":
+        return None
+    is_active = attempt.status in {"pending", "queued", "claimed", "running"}
+    return task.project_id, is_active

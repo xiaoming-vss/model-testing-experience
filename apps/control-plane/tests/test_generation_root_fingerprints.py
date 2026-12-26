@@ -99,6 +99,9 @@ def test_ui_input_tracks_pin_selected_cases_and_batch_not_access_metadata():
     source = {
         "taskId": "task",
         "requirementId": "req",
+        "environmentId": "env",
+        "writeMode": "read_only",
+        "uiWorkflowVersion": "ui_recorded/1.0",
         "uiSourceBatchId": "batch-a",
         "sourceRepository": {
             "repositoryId": "repo",
@@ -113,28 +116,26 @@ def test_ui_input_tracks_pin_selected_cases_and_batch_not_access_metadata():
         "functionalCases": [{"caseId": "case-1", "title": "登录", "steps": ["输入账号"]}],
         "bindings": [{"connectionId": "private-a", "cloneUrl": "private-url"}],
     }
-    original = fingerprint_root_input("ui_repository_cases", source)
+    original = fingerprint_root_input("ui_recorded_cases", source)
     metadata = deepcopy(source)
     metadata["sourceRepository"].update(
         {"resolvedAt": "tomorrow", "commitMode": "profile", "bindingId": "binding-b"}
     )
     metadata["bindings"] = [{"connectionId": "private-b"}]
-    assert original == fingerprint_root_input("ui_repository_cases", metadata)
+    assert original == fingerprint_root_input("ui_recorded_cases", metadata)
     commit = deepcopy(source)
     commit["sourceRepository"]["commit"] = "different"
-    assert (
-        original.content_hash != fingerprint_root_input("ui_repository_cases", commit).content_hash
-    )
+    assert original.content_hash != fingerprint_root_input("ui_recorded_cases", commit).content_hash
     case = deepcopy(source)
     case["functionalCases"][0]["steps"] = ["输入密码"]
-    assert original.content_hash != fingerprint_root_input("ui_repository_cases", case).content_hash
+    assert original.content_hash != fingerprint_root_input("ui_recorded_cases", case).content_hash
     another_batch = fingerprint_root_input(
-        "ui_repository_cases", {**source, "uiSourceBatchId": "batch-b"}
+        "ui_recorded_cases", {**source, "uiSourceBatchId": "batch-b"}
     )
     assert original.content_hash == another_batch.content_hash
     assert original.snapshot_id != another_batch.snapshot_id
     with pytest.raises(IncompleteRootInput):
-        fingerprint_root_input("ui_repository_cases", {**source, "uiSourceBatchId": ""})
+        fingerprint_root_input("ui_recorded_cases", {**source, "uiSourceBatchId": ""})
 
 
 def test_basis_tracks_instruction_and_attachments_but_not_temporary_metadata():

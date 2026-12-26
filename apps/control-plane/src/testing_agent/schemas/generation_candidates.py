@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Annotated, Any, Literal
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, model_validator
@@ -50,41 +49,6 @@ class SourceSelection(CandidateContract):
         return self
 
 
-class UiSurfaceBrowserInput(CandidateContract):
-    """测试环境与登录说明；账号、密码和额外验证信息写在同一段自由文本里。"""
-
-    url: SecretStr = Field(min_length=1, max_length=2048)
-    login_note: SecretStr = Field(min_length=1, max_length=1000)
-
-    @model_validator(mode="after")
-    def validate_inputs(self):
-        raw = self.url.get_secret_value()
-        try:
-            url = urlsplit(raw)
-            port = url.port
-        except ValueError:
-            raise ValueError("测试环境 URL 不合法") from None
-        if (
-            url.scheme not in {"http", "https"}
-            or not url.hostname
-            or url.username is not None
-            or url.password is not None
-            or port == 0
-            or "\\" in raw
-            or any(c.isspace() or ord(c) < 32 for c in raw)
-        ):
-            raise ValueError("请填写不含凭据的 HTTP 或 HTTPS 测试环境 URL")
-        if not self.login_note.get_secret_value().strip():
-            raise ValueError("请填写登录说明")
-        return self
-
-    def secret_payload(self) -> dict[str, str]:
-        return {
-            "url": self.url.get_secret_value(),
-            "loginNote": self.login_note.get_secret_value(),
-        }
-
-
 class ContinuationRetry(CandidateContract):
     expected_attempt_id: Identifier | None
 
@@ -109,14 +73,9 @@ class CandidateRunRequest(CandidateContract):
     source_selections: list[SourceSelection] = Field(default_factory=list)
     required_current_source: SourceSelection | None = None
     continuation_retry: ContinuationRetry | None = None
-    refresh_inputs: bool = False
-    function_case_ids: list[Identifier] | None = None
-    ui_surface_browser: UiSurfaceBrowserInput | None = None
     instruction: str | None = None
     config_json: Any | None = None
-    source_repository_id: Identifier | None = None
     source_profile_candidate_id: Identifier | None = None
-    source_commit_mode: Literal["profile", "latest"] = "profile"
     gitlab_connection_id: str = Field(default="", max_length=64)
 
     @model_validator(mode="after")
@@ -142,6 +101,42 @@ class CandidateRunRequest(CandidateContract):
         if len(nodes) != len(set(nodes)):
             raise ValueError("each upstream stage may have only one selected source")
         return self
+
+
+class UiRecordedInputs(CandidateContract):
+    request_id: UUID
+    connection_id: Identifier
+    function_case_ids: list[Identifier] = Field(min_length=1)
+    gitlab_connection_id: str = Field(default="", max_length=64)
+    ephemeral_login_note: SecretStr | None = Field(default=None, max_length=1000)
+    instruction: str = ""
+
+    @model_validator(mode="after")
+    def unique_cases(self) -> UiRecordedInputs:
+        if len(set(self.function_case_ids)) != len(self.function_case_ids):
+            raise ValueError("功能用例不可重复")
+        return self
+
+
+class UiRecordedRunRequest(UiRecordedInputs):
+    environment_id: Identifier
+    write_mode: Literal["read_only", "allow_write"] = "read_only"
+    source_repository_id: Identifier | None = None
+    source_profile_candidate_id: Identifier | None = None
+    source_commit_mode: Literal["profile", "latest"] = "profile"
+
+
+class UiRecordedRetryRequest(UiRecordedInputs):
+    expected_candidate_token: Identifier
+    environment_id: Identifier | None = None
+    write_mode: Literal["read_only", "allow_write"] | None = None
+
+
+class RecordedDispatch(CandidateRunRequest):
+    """Internal command, never accepted by the generic candidate endpoint."""
+
+    recorded: UiRecordedRunRequest | UiRecordedRetryRequest
+    retry_candidate_id: str | None = None
 
 
 class CandidateSummaryView(CandidateContract):
@@ -197,6 +192,9 @@ class CandidateReferenceView(CandidateContract):
 
 
 class CandidateDetailView(CandidateSummaryView):
+    ui_recorded_cases: dict[str, JsonValue] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     blocking_references: list[CandidateReferenceView] = Field(default_factory=list)
     agent_check: CheckView | None = Field(default=None, exclude_if=lambda v: v is None)
     perf_review: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -297,11 +295,6 @@ class CandidateEditRequest(CandidateContract):
     expected_candidate_token: Identifier
     expected_attempt_id: Identifier
     content: str = Field(min_length=1)
-
-
-class CandidateUiSourceCheckRequest(CandidateContract):
-    expected_candidate_token: Identifier
-    gitlab_connection_id: str = Field(default="", max_length=64)
 
 
 class CandidateRelationsRunRequest(CandidateContract):
@@ -422,6 +415,9 @@ class UpstreamDriftView(CandidateContract):
 
 
 class CurrentStageView(CandidateContract):
+    ui_recorded_cases: dict[str, JsonValue] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     upstream_drift: list[UpstreamDriftView] = Field(default_factory=list)
     imported_function_keys: list[str] = Field(default_factory=list)
     perf_review: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda v: v is None)

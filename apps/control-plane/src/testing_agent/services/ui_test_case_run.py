@@ -293,7 +293,7 @@ class UiTestCaseRunService:
 
     async def get_case_run(self, user_id: str, run_id: str) -> dict:
         run = await self.repository.get_case_run(run_id)
-        if run is None:
+        if run is None or run.trigger_type == "ai_draft_replay":
             raise ErrNotFound()
         await require_project_id(self.repository.session, user_id, run.project_id, action="read")
         if run.trigger_type == "live_debug" and run.trigger_user_id != user_id:

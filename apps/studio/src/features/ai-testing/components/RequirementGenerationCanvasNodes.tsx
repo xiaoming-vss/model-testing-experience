@@ -1,4 +1,4 @@
-import { ApartmentOutlined, AppstoreOutlined, BranchesOutlined, FileTextOutlined, LoadingOutlined, ProfileOutlined, UnorderedListOutlined } from '@ant-design/icons'
+import { ApartmentOutlined, BranchesOutlined, FileTextOutlined, LoadingOutlined, UnorderedListOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import type { GenerationChainKind, GenerationChainStage } from '../api/generationChain.api'
 import { generationStageClass, generationStageLabel, preparationLabel } from '../utils/generationStageDisplay'
@@ -105,13 +105,13 @@ export function ChainGroup({ data }: NodeProps<GroupNode>) {
       ) : null}
       <small>{data.status}</small>
     </div>
-    {data.unconfigured ? <div className="gc-flow-empty-card relative mt-2.5">{ports}<button type="button" className={`${LANE_EMPTY_CLASS} nodrag w-full min-h-[84px]`} disabled={data.readOnlyUnconfigured} onClick={event => data.onConfigure?.(event.currentTarget)}><span className={NODE_CAPTION_CLASS}>未开始</span><strong className="text-[12px]">开始{data.label}</strong><small className="text-[11px] text-[var(--gc-muted)]">{data.readOnlyUnconfigured ? '等待有编辑权限的成员初始化生成流程' : data.kind === 'api' ? '打开统一接口配置，管理接口清单' : '先完成生成设置，再运行首阶段'}</small></button></div> : null}
+    {data.unconfigured ? <div className="gc-flow-empty-card relative mt-2.5">{ports}<button type="button" className={`${LANE_EMPTY_CLASS} nodrag w-full min-h-[84px]`} disabled={data.readOnlyUnconfigured} onClick={event => data.onConfigure?.(event.currentTarget)}><span className={NODE_CAPTION_CLASS}>未开始</span><strong className="text-[12px]">开始{data.label}</strong><small className="text-[11px] text-[var(--gc-muted)]">{data.readOnlyUnconfigured ? '等待有编辑权限的成员初始化生成流程' : data.kind === 'api' ? '打开统一接口配置，管理接口清单' : data.kind === 'ui' ? '选择功能用例和测试环境进行录制' : '先完成生成设置，再运行首阶段'}</small></button></div> : null}
   </section>
 }
 
 export function StageCard({ data }: NodeProps<StageNode>) {
   const { stage } = data
-  const Icon = stage.stage === 'ui_surface' ? AppstoreOutlined : stage.stage === 'ui_design' ? ProfileOutlined : stage.stage === 'api_design' ? BranchesOutlined : stage.stage === 'case_names' ? UnorderedListOutlined : FileTextOutlined
+  const Icon = stage.stage === 'ui_yaml' ? VideoCameraOutlined : stage.stage === 'api_design' ? BranchesOutlined : stage.stage === 'case_names' ? UnorderedListOutlined : FileTextOutlined
   const running = stage.state === 'running'
   const summary = running && stage.moduleGeneration
     ? stage.moduleGeneration.status === 'reviewing' ? '正在独立复核测试点'

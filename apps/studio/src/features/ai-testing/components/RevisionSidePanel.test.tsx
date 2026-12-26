@@ -23,11 +23,11 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function Harness({ onSubmit, initial = '', ui }: { ui: boolean; onSubmit: (result: { connectionId: string }) => void; initial?: string }) {
+function Harness({ onSubmit, initial = '' }: { onSubmit: (result: { connectionId: string }) => void; initial?: string }) {
   const revision = useRevisionAttachments()
   const [value, setValue] = useState(initial)
   return <RevisionSidePanel
-    projectId="project-1" candidateId="123456789" gitlabMode={ui ? 'single' : 'none'}
+    projectId="project-1" candidateId="123456789"
     value={value}
     onChange={setValue}
     attachments={revision.attachments}
@@ -39,7 +39,7 @@ function Harness({ onSubmit, initial = '', ui }: { ui: boolean; onSubmit: (resul
   />
 }
 
-function setup(initial = '', ui = false) {
+function setup(initial = '') {
   vi.clearAllMocks()
   const onSubmit = vi.fn()
   URL.createObjectURL = vi.fn(() => 'blob:attachment-1')
@@ -48,9 +48,7 @@ function setup(initial = '', ui = false) {
     const path = new URL(String(input), 'http://localhost').pathname
     const data = path.includes('/integrations/llm/connections')
       ? { items: [{ connectionId: 'mine', name: '本人模型', status: 'active' }], total: 1 }
-      : path.includes('/integrations/gitlab/connections')
-        ? { items: [{ connectionId: 'source', name: '源码', status: 'active' }], total: 1 }
-        : { items: [], total: 0 }
+      : { items: [], total: 0 }
     return new Response(JSON.stringify({ code: 0, message: 'ok', data }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -58,7 +56,7 @@ function setup(initial = '', ui = false) {
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   seedOwnerProject(client)
-  render(<MemoryRouter><QueryClientProvider client={client}><Harness ui={ui} onSubmit={onSubmit} initial={initial} /></QueryClientProvider></MemoryRouter>)
+  render(<MemoryRouter><QueryClientProvider client={client}><Harness onSubmit={onSubmit} initial={initial} /></QueryClientProvider></MemoryRouter>)
   return onSubmit
 }
 
@@ -110,12 +108,4 @@ it('逐题答复支持粘贴截图', async () => {
     clipboardData: { files: [new File(['png'], 'answer.png', { type: 'image/png' })], getData: () => '' },
   })
   expect(await screen.findByAltText('answer.png')).toBeInTheDocument()
-})
-
-it('UI 优化随模型直接提交唯一 GitLab 授权', async () => {
-  const onSubmit = setup('补充页面校验', true)
-  const submit = screen.getByRole('button', { name: '提交优化' })
-  await waitFor(() => expect(submit).toBeEnabled())
-  fireEvent.click(submit)
-  expect(onSubmit).toHaveBeenCalledWith({ connectionId: 'mine', gitlabConnectionId: 'source' })
 })
