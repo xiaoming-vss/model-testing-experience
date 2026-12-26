@@ -1,10 +1,10 @@
 # AI Worker（ai-worker）
 
-[UI 用例三阶段执行协议](../control-plane/ui-three-stage-generation.md)
+[UI 录制生成](../control-plane/ui-recorded-generation.md)
 
 [API 接口匹配与确认来源](api-interface-match.md)
 
-[UI 生成仓库来源 ADR](../control-plane/adr/0011-ui-generation-repository-source.md)
+[单阶段 Browser-Use UI 录制决策](../control-plane/adr/0096-single-stage-browser-use-ui-recording.md)
 
 开发与审查先阅读[通用后端规则](../agents/backend-development.md)和[AI Worker 开发规则](development-rules.md)，保留本项目的运行模型、产物契约和验证入口。
 
@@ -102,7 +102,7 @@ max_repos = 20
 max_output_chars = 100000
 ```
 
-UI 用例生成的单仓库源码准备在 `[ui_generation]` 中配置；限制按 checkout 后的工作树统计，不含 `.git`：
+UI 录制可选绑定一个前端仓库。源码准备在 `[ui_generation]` 中配置；限制按 checkout 后的工作树统计，不含 `.git`：
 
 ```toml
 [ui_generation]
@@ -178,33 +178,19 @@ Worker 每次执行前按任务类型／阶段从控制面获取默认技能清�
 - [需求分析两阶段与 JSON 产物设计](requirement-analysis-two-stage-design.md)（实施前设计）
 - [ADR 索引](ADR.md)
 
-## API / UI 用例输出自动修正（2026-10-09）
+## API 用例输出自动修正（2026-10-09）
 
-API 的 OpenAPI 配置提取、API 用例 YAML 生成，以及 UI 用例 YAML 生成均支持输出校验失败后的自动修正。每个阶段最多追加 2 次模型调用（含首次最多 3 次），只有验证通过才发布本阶段结果。API 提取结果先校验再传给生成阶段；生成阶段的修正不重复执行已成功的提取。UI 修正复用本次准备好的源码根目录，不重复克隆仓库或下载历史归档。
+API 的 OpenAPI 配置提取和 API 用例 YAML 生成均支持输出校验失败后的自动修正。每个阶段最多追加 2 次模型调用（含首次最多 3 次），只有验证通过才发布本阶段结果。API 提取结果先校验再传给生成阶段；生成阶段的修正不重复执行已成功的提取。
 
-API 提取校验非空接口映射、snake_case 名称、path/method 与已定义的参数分区；API 用例校验 `cases` 结构、字段类型、排序、名称唯一、方法、请求体、提取及断言规则，按平台导入契约和技能输出约定执行。生成端不查询目标集合已有名称，导入时的数据库冲突仍由控制面处理。UI 沿用既有步骤、关键字、定位器、操作值、比较符和顺序校验。YAML 重复键、非法结构、非 JSON 兼容值不作为有效产物接受。
+API 提取校验非空接口映射、snake_case 名称、path/method 与已定义的参数分区；API 用例校验 `cases` 结构、字段类型、排序、名称唯一、方法、请求体、提取及断言规则，按平台导入契约和技能输出约定执行。生成端不查询目标集合已有名称，导入时的数据库冲突仍由控制面处理。YAML 重复键、非法结构、非 JSON 兼容值不作为有效产物接受。
 
 修正输入包含原始输入和用户要求、上一版输出及校验错误，保持相同任务会话；不通过编造接口、字段、定位器或预期来修复输出。网络、模型服务、鉴权、源码准备、回传错误不触发此循环；模型明确报告长度截断时直接失败。业务执行和真实页面行为仍需后续验收，格式校验不能证明用例业务正确。
 
-修正期间复用 `outputValidation` 摘要上报 `repairAttempt/maxRepairs/status`。API 生成阶段进度保留已验证的提取 JSON；UI 进度保留源码位置，修正失败不发布非法用例。每轮输出和校验错误保存在任务 workspace 的 `diagnostics/` 目录下（API 为 `api-design`、`api-cases`、`api-output`，UI 与需求分析按各自阶段目录），文件权限 0600，不保存模型连接设置或完整提示词。
+修正期间复用 `outputValidation` 摘要上报 `repairAttempt/maxRepairs/status`。API 生成阶段进度保留已验证的提取 JSON。每轮输出和校验错误保存在任务 workspace 的 `diagnostics/` 目录下（API 为 `api-design`、`api-cases`、`api-output`），文件权限 0600，不保存模型连接设置或完整提示词。
 
 验证：当时 Worker 全量测试、控制面 API/UI 导入与 Worker 契约 40 项回归通过；API 标准技能样例（含提取和断言规则）、UI 全部支持关键字样例同时通过 Worker 验证器与控制面导入验证。Worker Ruff 与修改范围格式检查通过。未调用真实模型生成或执行 API/UI 用例。
 
-## UI YAML 人工补全
-
-UI 候选生成接受步骤级 `missingFields` 结构化待补项，明确字段、操作、目标、值和原因；对应字段可为 null，其余已知字段仍按关键字规则校验。该候选原文回传而不强制模型修复。用户补齐同一 YAML 后再导入；正式导入/执行门禁由控制面实现和回归测试保证。全部目标排除时允许空列表表示零候选，不能将生成成功当成可执行或测试通过。
-
-### UI YAML 缺口复核
-
-第三阶段先按模块完成原格式、字段和名称顺序硬校验；只有这些确定性错误进入同模块最多两轮自愈。完整合并通过后将草稿保存为诊断目录的 `candidate.yaml`，再逐模块通过独立模型会话提供辅助复核。复核检查 `missingFields` 的可补全性、字段用途和设计目标覆盖，读取原始用例、已审核设计、控件清单、源码与候选 YAML。复核意见不触发 YAML 重生成，也不使生成失败。报告附在 `resultSummaryJson.uiSemanticReview`，不加入用户 YAML，最终仍需人工审核。
-
-每模块复核总时限为 120 秒，报告格式最多修复一次；调用失败、超时、截断或格式仍不合法时标记 `incomplete`，保留草稿并继续交付。取消及权限异常继续传播。报告记录完整 YAML 的 SHA-256 和合并后的用例/步骤位置；控制面发现草稿被修改后展示 `stale`，不将旧报告当作新草稿的结论。报告状态 `completed` 仅指复核完成，不代表没有问题或用例可直接导入。
-
-`assert_visible` / `assert_hidden` / `sleep` 的 `operationValue` 表示等待毫秒数，不可标成缺少业务期望。运行时生成值不能作为执行前待补数据；无法忠实实现的已审核目标必须报告冲突，不以删断言、改预期或人工核对绕过。诊断目录保留每次生成原文和复核报告，验证不修改产物。该检查只收紧新生成流程，历史导入兼容契约不变。
-
-每次第三阶段生成/修复及内部复核均使用新会话。调用输入包含完整的当前模块材料、候选或错误反馈，避免重复会话历史叠加大型 YAML 导致上下文溢出；不依赖历史聊天恢复任务。
-
-需求生成链的新 API 三阶段运行使用快照标记 `apiWorkflowVersion: api_three_stage/1.0`。任务只保存所选接口 ID，运行开始时读取接口库最新定义并校验接口存在；快照向 Worker 提供 `softwareRepositories`、`interfaces` 和需求上下文，不冻结 OpenAPI/Swagger 原文。`interface_extract` 只调用 `mtx-extract-interface-test-config`，输入为选中接口的结构化 JSON（含 base path 拼接后的 `fullPath`、security 和 securitySchemes），结果校验通过后等待审核；`api_design` 读取已审核提取版本调用 `api-case-designer`，每 5 个接口一批，产出 `api_test_design/1.0` 设计 JSON 后等待审核；`generate` 同时读取已审核提取和设计版本调用 `mtx-generate-api-test-case`，每 10 条设计用例一批，逐条落实设计并校验名称、顺序、请求、状态区间断言、设计断言和 patch 效果。每次只获取当前阶段的 Skill；任一批失败则阶段失败，不发布部分结果；历史 API 任务已清理。需求生成链统一使用三阶段协议。
+需求生成链的新 API 三阶段运行使用快照标记 `apiWorkflowVersion: api_three_stage/1.0`。任务只保存所选接口 ID，运行开始时读取接口库最新定义并校验接口存在；快照向 Worker 提供 `softwareRepositories`、`interfaces` 和需求上下文，不冻结 OpenAPI/Swagger 原文。`interface_extract` 只调用 `mtx-extract-interface-test-config`，输入为选中接口的结构化 JSON（含 base path 拼接后的 `fullPath`、security 和 securitySchemes），结果校验通过后等待审核；`api_design` 读取已审核提取版本调用 `api-case-designer`，每 5 个接口一批，产出 `api_test_design/1.0` 设计 JSON 后等待审核；`generate` 同时读取已审核提取和设计版本调用 `mtx-generate-api-test-case`，每 10 条设计用例一批，逐条落实设计并校验名称、顺序、请求、状态区间断言、设计断言和 patch 效果。每次只获取当前阶段的 Skill；任一批失败则阶段失败，不发布部分结果；历史 API 任务已清理。
 
 普通接口库来源的 API 设计中，路径参数始终保留。必填缺失和最小正向的可删除字段只来自 `headers/query/json/data`。一条缺失用例只对对应的必填字段执行一次 `remove`。路径参数有明确类型或约束时可通过 `replace` 设计非法值，生成阶段在 `urlTemplate` 中应用替换。部署时按[发布校验](../control-plane/skills.md#api-用例设计技能发布校验)同步同名设计 Skill。
 
@@ -216,4 +202,6 @@ UI 候选生成接受步骤级 `missingFields` 结构化待补项，明确字段
 
 - [单用例图解任务及质量验收](case-visualization.md)。
 
-[UI 元素盘点](ui-element-collection.md)说明 Playwright MCP 的安装、测试环境配置和任务边界。
+## UI 录制与独立回放
+
+Browser-Use 在测试环境探索，Worker 根据实时 DOM 合成定位器，`api-ui-worker` 独立回放。检查录制结果时保留原始断言及差异证据。发布与导入条件见[UI 录制生成](../control-plane/ui-recorded-generation.md)。

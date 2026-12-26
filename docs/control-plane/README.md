@@ -1,6 +1,6 @@
 # 控制面（control-plane）
 
-[UI 用例三阶段生成与审核](ui-three-stage-generation.md)
+[UI 录制生成](ui-recorded-generation.md)
 
 平台的浏览器后端与业务状态管理服务。组织测试资产、AI 生成任务、人工审核与导入、执行调度、权限、外部集成凭据与报告，并向浏览器提供 `/v1/*`、向 Worker 提供 `/internal/*`。
 
@@ -19,7 +19,7 @@
 
 [统一 AI 执行模型与切换前历史清理 ADR](adr/0010-unified-ai-execution.md)
 
-[UI 生成仓库画像源码 ADR](adr/0011-ui-generation-repository-source.md)
+[单阶段 Browser-Use UI 录制决策](adr/0096-single-stage-browser-use-ui-recording.md)
 
 [项目级接口库 ADR](adr/0012-project-interface-library.md) · [项目测试数据版本 ADR](adr/0050-project-test-data-versions.md) · [隔离验收记录](../records/2026-12-07-project-test-data-verification.md)
 ｜[API 历史匹配与确认契约](api-interface-match-contract.md)

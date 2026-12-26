@@ -22,7 +22,7 @@ Studio 的行内审核、产物弹框、原始 JSON、优化及重试入口使�
 
 原 `POST /v1/requirement-analysis-runs/{runId}/import-to-requirement` 已退役，不再把审核通过的需求理解写回 `requirements.document_content`；该接口与 Studio 导入入口一并移除，需求理解只以生成链中已审核的 `feature_understanding` 版本为准。`document_content` 继续作为需求原文/增强文本载体，供需求分析阶段读取，不再承担需求理解的权威存储。
 
-下游消费方在发起时解析版本：功能测试与代码风险分析默认取最新已审核版本，代码风险分析可用 `requirementUnderstandingVersionId` 指定历史版本；测试单图谱为每条本迭代需求取各自最新已审核版本。三者都没有可用版本时返回 400 并说明原因，不回退旧正文。UI 三阶段不读取需求理解内容。历史需求正文里的旧版需求理解 JSON 因此不再阻塞 UI 生成，也不需要迁移或清空。
+下游消费方在发起时解析版本：功能测试与代码风险分析默认取最新已审核版本，代码风险分析可用 `requirementUnderstandingVersionId` 指定历史版本；测试单图谱为每条本迭代需求取各自最新已审核版本。三者都没有可用版本时返回 400 并说明原因，不回退旧正文。UI 录制生成不读取需求理解内容。历史需求正文里的旧版需求理解 JSON 因此不再阻塞 UI 生成，也不需要迁移或清空。
 
 ## 需求评审提示性首阶段（2026-11-16）
 

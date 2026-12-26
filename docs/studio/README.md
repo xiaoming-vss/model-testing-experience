@@ -4,7 +4,7 @@
 
 历史验收：[候选工作区独立采用视觉验收](records/2026-11-22-independent-adoption-visual-check.md)、[候选侧栏视觉验收](records/2026-11-21-candidate-sidebar-visual-check.md)、[EntityCard 颜色回归](records/2026-11-20-entity-card-visual-check.md)。
 
-[UI 用例三阶段原文审核](../control-plane/ui-three-stage-generation.md)
+[UI 录制生成](../control-plane/ui-recorded-generation.md)
 
 专题规划：[Agent 前端开发约束与规范站落地规划（提案）](records/2026-12-17-agent-frontend-plan.md)。
 
@@ -81,7 +81,7 @@ HTML 入口是 `index.html`，它加载 `/src/main.tsx`，再转发到 `src/app/
 | `generation-canvas.module.css` | 生成画布、阶段卡片、阅读态与阶段检查器 |
 | `candidate-workspace.module.css` | 候选工作区聚焦卡、当前采用入口、候选磁贴、生成／来源／最近生成卡片及阶段操作 |
 | `artifact-cases.module.css` | 用例名称树、用例浏览器、候选编辑字段与仓库画像 |
-| `ui-stage-visual.module.css` | UI 三阶段可视化的深色覆盖、CodeMirror 兜底与产物模式切换；浅色布局/排版在 `components/uiStageVisual/uiStageVisualClasses.ts` |
+| `ui-stage-visual.module.css` | 产物模式切换与工具栏布局 |
 | `shared/styles/case-relations.module.css` | 用例关系图谱的 React Flow 节点、阅读浮层与 JSON 页签皮肤；需求生成链与测试单图谱共用 |
 
 需求评审、测试点、测试范围分析和材料整理使用 `shared/components/ArtifactView` + Tailwind；公共原语的复杂皮肤只在 `shared/styles/run-view.module.css`，与滚动容器耦合的宿主适配在 `features/ai-testing/styles/` 下的 `*.module.css`；页面不新增同构布局 CSS。

@@ -181,7 +181,7 @@ python3 scripts/manage.py db prune-nodes --days 30 --batch 100
 - `ai_generate_tasks`：任务定义、归属、创建者和来源配置。
 - `ai_executions`：一次用户或系统发起的执行身份、发起者和创建时间。
 - `ai_generation_stages`：任务的稳定阶段，保存当前尝试和活动尝试；输入来源由候选内容的快照保存，不保存业务版本计数。
-- `ai_generation_attempts`：阶段内的生成、修订或人工编辑尝试，保存冻结输入、输出、错误和可选执行关联；人工编辑可以没有 Worker 队列。UI 元素采集尝试可有独立的 `ui_browser_credentials` 加密字段，终止时清除。
+- `ai_generation_attempts`：阶段内的生成、修订或人工编辑尝试，保存冻结输入、输出、错误和可选执行关联；人工编辑可以没有 Worker 队列。UI 录制尝试可有独立的 `ui_browser_credentials` 加密字段，终止时清除。
 - `ai_generate_imports` 和 `ai_generate_import_requests`：正式资产导入的自包含来源回执及幂等请求，不依赖生成任务或尝试继续存在。
 
 完整用例每批导入在 `ai_generate_imports.source_snapshot_json` 中用 `importedKeys` 保存本批已导入的变更键，用 `historyActions` 保存历史操作明细。按 `(requirement_id, kind="function", source_candidate_id)` 汇总所有回执的键并去重，得到 `CurrentStageView.importedFunctionKeys`。旧回执中的 `functionReview` 保留供审计，仅在缺少 `importedKeys` 时只读提取值为 `"confirm"` 的键。旧 `ai_generation_review_receipts` 中的 `case_applied` 和 `case_kept` 回执仅用于历史审计。见 [ADR 0095](adr/0095-functional-selective-batch-import.md) 和 [ADR 0069](adr/0069-functional-change-list.md)。

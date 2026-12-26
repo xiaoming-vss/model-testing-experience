@@ -64,6 +64,10 @@ Kubernetes 由 control-plane chart 的 `skillsSync` Job 在 post-install/post-up
 
 任务／阶段映射保持 Worker 原有技能名称。每次执行先完整拉取到临时目录并验证内容，再提供给执行器；任务之间目录隔离。默认技能缺失、网络或校验失败均中止准备，不静默使用过期技能。自定义技能本期仅管理，不改变任务选择。
 
+### UI 录制技能
+
+[UI 录制生成](ui-recorded-generation.md)仅使用 `mtx-record-ui-test-case`。同步时核对 `SKILL.md` 和 `prompts/repair.md`。2026-10-29 和 2026-11-13 的 UI 技能发布记录仅供历史追溯，当前规则见 [ADR 0096](adr/0096-single-stage-browser-use-ui-recording.md)。
+
 ### 性能生成技能
 
 性能生成使用 `mtx-analyze-performance-scenarios`、`mtx-design-performance-test-plan`、`mtx-generate-performance-test-case`。每个目录包含技能说明和输出 Schema。按上文同步并核对相对路径及 SHA-256 后，再发起真实生成。输入、输出和引用规则见[性能生成契约](../records/2026-12-14-perf-skills/README.md)。
