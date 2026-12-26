@@ -11,7 +11,7 @@ from testing_agent_ai_worker.platform.http_client import PlatformHttpClient
 from testing_agent_ai_worker.platform.task_paths import task_segment
 from testing_agent_ai_worker.platform.task_reads import post_task_input, read_task_input
 
-from .recorded_browser import Blocked
+from .recorded_guards import Blocked
 
 TIMEOUT_MS = 180000
 

@@ -4,7 +4,7 @@ from typing import Literal, TypedDict
 
 from playwright.async_api import ElementHandle, Error, Locator, Page
 
-from .recorded_browser import Blocked
+from .recorded_guards import Blocked
 
 StateCheck = Literal["checked", "unchecked"]
 
@@ -134,10 +134,12 @@ def replay_locator(page: Page, kind: str, value: str) -> Locator:
     """Mirror api-ui-worker's matching semantics, including non-exact names."""
     if kind == "role":
         role, _, name = value.partition("::")
-        return page.get_by_role(role, name=name)
+        return page.get_by_role(role, name=name or None)
     if kind == "xpath":
         return page.locator("xpath=" + value)
     return {
+        "text": page.get_by_text,
+        "testid": page.get_by_test_id,
         "test_id": page.get_by_test_id,
         "placeholder": page.get_by_placeholder,
         "label": page.get_by_label,

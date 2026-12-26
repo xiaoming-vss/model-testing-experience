@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -16,38 +17,33 @@ from testing_agent_ai_worker.tasks.runtime_json import strict_json
 
 class OutputRepairTests(unittest.IsolatedAsyncioTestCase):
     def test_sweep_continues_after_individual_artifact_deletion_failure(self):
-        for relative in (
-            "ui_surface/{i}/artifact.json",
-            "ui_yaml/{i}/missing-review/attempt-0.json",
-        ):
-            with self.subTest(layout=relative), tempfile.TemporaryDirectory() as tmp:
-                workspaces = Path(tmp)
-                diagnostics = workspaces / "project-1" / "task-1" / "diagnostics"
-                paths = [diagnostics / relative.format(i=i) for i in range(2)]
-                for path in paths:
-                    path.parent.mkdir(parents=True)
-                    path.write_text("{}", encoding="utf-8")
-                unlink = Path.unlink
-                attempts = []
+        with tempfile.TemporaryDirectory() as tmp:
+            workspaces = Path(tmp)
+            diagnostics = workspaces / "project-1" / "task-1" / "diagnostics"
+            now = datetime.now(UTC)
+            for i in range(2):
+                directory = diagnostics / str(i)
+                directory.mkdir(parents=True)
+                (directory / ".retain-until").write_text(now.isoformat())
+            remove = shutil.rmtree
+            attempts = []
 
-                def fail_first(target, *args, **kwargs):
-                    if target in paths:
-                        attempts.append(target)
-                        if len(attempts) == 1:
-                            raise PermissionError("PRIVATE_DIAGNOSTICS_PATH")
-                    return unlink(target, *args, **kwargs)
+            def fail_first(target):
+                attempts.append(target)
+                if len(attempts) == 1:
+                    raise PermissionError("PRIVATE_DIAGNOSTICS_PATH")
+                return remove(target)
 
-                with (
-                    patch.object(Path, "unlink", fail_first),
-                    patch("testing_agent_ai_worker.tasks.retention.MAX_RETAINED_BYTES", 0),
-                    self.assertLogs("testing_agent_ai_worker.tasks.retention", "WARNING") as logs,
-                ):
-                    sweep_model_artifacts(workspaces, datetime.now(UTC))
-                self.assertEqual(len(attempts), 2)
-                self.assertTrue(attempts[0].is_file())
-                self.assertFalse(attempts[1].exists())
-                self.assertIn("PermissionError", "\n".join(logs.output))
-                self.assertNotIn("PRIVATE_DIAGNOSTICS_PATH", "\n".join(logs.output))
+            with (
+                patch.object(shutil, "rmtree", fail_first),
+                self.assertLogs("testing_agent_ai_worker.tasks.retention", "WARNING") as logs,
+            ):
+                sweep_model_artifacts(workspaces, now)
+            self.assertEqual(len(attempts), 2)
+            self.assertTrue(attempts[0].is_dir())
+            self.assertFalse(attempts[1].exists())
+            self.assertIn("PermissionError", "\n".join(logs.output))
+            self.assertNotIn("PRIVATE_DIAGNOSTICS_PATH", "\n".join(logs.output))
 
     def test_strict_json_rejects_exponent_overflow_and_hides_duplicate_key(self):
         for number in ("1e9999", "-1e9999", "NaN", "Infinity"):
@@ -142,20 +138,3 @@ class OutputRepairTests(unittest.IsolatedAsyncioTestCase):
 
             sweep_model_artifacts(workspaces, now + timedelta(days=2))
             self.assertEqual(list(diagnostics.rglob("attempt-0.json")), [])
-
-    def test_legacy_surface_and_review_files_enter_cleanup(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            workspaces = Path(tmp)
-            diagnostics = workspaces / "project-1" / "task-1" / "diagnostics"
-            surface = diagnostics / "ui_surface" / "old" / "artifact.json"
-            review = diagnostics / "ui_yaml" / "batch-001" / "missing-review" / "attempt-0.json"
-            for file in (surface, review):
-                file.parent.mkdir(parents=True)
-                file.write_text("{}", encoding="utf-8")
-            now = datetime.now(UTC)
-            sweep_model_artifacts(workspaces, now)
-            self.assertFalse(surface.exists())
-            self.assertTrue(review.exists())
-            with patch("testing_agent_ai_worker.tasks.retention.MAX_RETAINED_BYTES", 1):
-                sweep_model_artifacts(workspaces, now)
-            self.assertFalse(review.exists())

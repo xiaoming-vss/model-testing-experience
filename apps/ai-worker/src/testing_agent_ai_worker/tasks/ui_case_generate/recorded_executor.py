@@ -1,7 +1,6 @@
 """Record one action at a time and publish only independently replayed cases."""
 
 import asyncio
-import hashlib
 import json
 import logging
 import re
@@ -26,29 +25,21 @@ from testing_agent_ai_worker.platform.task_reads import read_task_input
 from testing_agent_ai_worker.skill_names import UI_RECORDED_SKILL
 from testing_agent_ai_worker.tasks.runtime_json import strict_json, strip_json_fence
 
+from .browser_use_session import verify_repaired_steps
 from .chain import RECORDED_VERSION
 from .executor import _validate_ui_stage_yaml
-from .recorded_browser import Blocked, RecordedBrowser
+from .recorded_guards import Blocked, BrowserUnavailable
 from .recorded_live_preview import RecordedLivePreview
 from .recorded_replay import BLOCKS, classify, empty_replay, replay
-from .surface_browser import BrowserUnavailable
-from .ui_step_extract import normalize_save_to
 
 LOGGER = logging.getLogger(__name__)
-
-STAGNATION_HINT = (
-    "页面连续操作后无变化，停止等待或刷新；请检查同级菜单/页签或筛选条件。"
-    "若正在登录或填表，按 steps 继续下一项。"
-)
 
 
 def _yaml(rows: list[dict]) -> str:
     items = []
     for row in rows:
         steps = row["stepsJson"]
-        if not steps or any(
-            s.get("missingFields") or not s["enabled"] or s["continueOnFailure"] for s in steps
-        ):
+        if not steps or any(not s["enabled"] or s["continueOnFailure"] for s in steps):
             raise ValueError("录制步骤未完成")
         items.append(dict(orderNo=len(items) + 1, name=row["name"], enabled=True, stepsJson=steps))
     output = yaml.safe_dump(items, allow_unicode=True, sort_keys=False)
@@ -125,30 +116,6 @@ def _materialize(steps: list[dict], suffix: str) -> list[dict]:
     return json.loads(json.dumps(steps).replace("__RUN_SUFFIX__", suffix))
 
 
-def _prune_backtrack(row: dict, step_meta: list[dict], pending: dict) -> list[dict]:
-    """Remove the longest read-only suffix returning to a prior recorded state."""
-    last = step_meta[-1]
-    cut = len(step_meta)
-    for start in range(len(step_meta) - 1, 0, -1):
-        meta = step_meta[start]
-        if not meta["prunable"] or meta["source_step_no"] != last["source_step_no"]:
-            break
-        if step_meta[start - 1]["state_after"] == last["state_after"]:
-            cut = start
-    if cut == len(step_meta):
-        return []
-
-    pruned = step_meta[cut:]
-    del step_meta[cut:]
-    del row["stepsJson"][cut:]
-    mapping = row["stepMapping"][last["source_step_no"] - 1]
-    del mapping["mappedStepOrders"][-len(pruned) :]
-    for key, (order, _) in list(pending.items()):
-        if order > cut:
-            del pending[key]
-    return pruned
-
-
 class Recording:
     def __init__(
         self,
@@ -162,18 +129,15 @@ class Recording:
         agent_config: AgentBackendConfig | None = None,
     ):
         self.agent_config = agent_config
-        self.engine, self.vision = settings.recording_options()
+        self.vision = settings.vision_enabled()
         self.task, self.client, self.settings = task, client, settings
         self.workspace, self.config_path, self.runner = workspace, config_path, prompt_runner
         directory = workspace / "skills" / UI_RECORDED_SKILL
         try:
             common = (directory / "SKILL.md").read_text(encoding="utf8")
-            self.prompts = {
-                phase: common
-                + "\n"
-                + (directory / "prompts" / f"{phase}.md").read_text(encoding="utf8")
-                for phase in ("record", "repair")
-            }
+            self.repair_prompt = (
+                common + "\n" + (directory / "prompts/repair.md").read_text(encoding="utf8")
+            )
         except OSError:
             raise ValueError("录制式 UI 技能文件缺失") from None
         self.root = source_root
@@ -182,7 +146,6 @@ class Recording:
         self.mode = self.meta.get("writeMode", "read_only")
         if self.mode not in {"read_only", "allow_write"} or not self.env.get("baseUrl"):
             raise ValueError("缺少有效 UI 环境或写入模式")
-        self.cache: dict[tuple[str, str, str], dict[str, str]] = {}
         self.secrets: set[str] = set()
         self.login_variables: list[str] = []
         self.state_assertions: list[dict] = []
@@ -220,8 +183,8 @@ class Recording:
             tools=(),
             workspace=str(self.workspace),
             config_path=self.config_path,
-            session_key=f"{self.task.session_key}:record:{uuid4().hex}",
-            input_text=self.prompts[context["phase"]]
+            session_key=f"{self.task.session_key}:repair:{uuid4().hex}",
+            input_text=self.repair_prompt
             + "\n"
             + json.dumps(self.clean(payload), ensure_ascii=False),
         )
@@ -232,305 +195,27 @@ class Recording:
             raise Blocked(answer["block"], str(answer.get("reason") or "无法完成操作"))
         return answer
 
-    async def act(
-        self,
-        browser: RecordedBrowser,
-        step: dict,
-        suffix: str,
-        *,
-        case_id: str = "",
-        repair_round: int = 0,
-    ) -> dict:
-        try:
-            return await browser.perform(
-                _materialize([step], suffix)[0],
-                self.client,
-                self.meta.get("uiEnvVariablesResolveUrl", ""),
-                case_id=case_id,
-                repair_round=repair_round,
-            )
-        finally:
-            self.secrets.update(browser.secret_values)
-
-    async def explore(self, case: dict, row: dict, browser: RecordedBrowser, pending: dict) -> None:
-        suffix = uuid4().hex[:12]
-        steps = row["stepsJson"]
-        feedback = {}
-        memory = ""
-        tried_dead_ends: list[str] = []
-        step_meta: list[dict] = []
-        last_appended = False
-        dead_end_actions = set()
-        same_action_count = Counter()
-        recent_inputs: set[tuple[str, str, str, str]] = set()
-        seen_states = set()
-        failures = 0
-        consecutive_sleeps = stagnation_rejects = 0
-        unchanged_turns = unchanged_reloads = 0
-        previous_state = last_action = None
-        for _ in range(80):
-            snapshot = await browser.observe()
-            route = await browser.route()
-            # Playwright renumbers refs on reload even when the page is identical.
-            stable_snapshot = re.sub(r"\[ref=(?:f\d+)?e\d+\]", "[ref]", snapshot)
-            state = (route, hashlib.sha256(stable_snapshot.encode("utf-8")).digest())
-            if last_appended:
-                last = step_meta[-1]
-                last["state_after"] = state
-                if browser.wrote:
-                    # The browser's write flag is sticky and can first appear during observation.
-                    last["prunable"] = False
-                # Unchanged snapshots (including redacted form inputs) are not backtracks.
-                pruned = (
-                    _prune_backtrack(row, step_meta, pending) if state != previous_state else []
-                )
-                if pruned:
-                    first = pruned[0]
-                    dead_end_actions.add(
-                        (first["source_step_no"], first["state_before"], first["action_sig"])
-                    )
-                    names = " → ".join(meta["step_name"] for meta in pruned[:4])
-                    summary = f"在 {route} 尝试「{names}」后回到原页面，目标不在此路径"
-                    if summary in tried_dead_ends:
-                        tried_dead_ends.remove(summary)
-                    tried_dead_ends.append(summary)
-                    del tried_dead_ends[:-12]
-                    feedback.update(
-                        loopDetected=True,
-                        prunedSteps=len(pruned),
-                        hint="刚才的操作折返回到了原页面状态，已自动移除该无效路径并记入 "
-                        "triedDeadEnds。请勿重复同一路径，改查当前页其他控件（如总开关/折叠面板）或同级菜单",
-                    )
-                elif last_action != "sleep" and (
-                    state not in seen_states
-                    or last_action.startswith("assert_")
-                    or (
-                        len(step_meta) > 1
-                        and last["source_step_no"] > step_meta[-2]["source_step_no"]
-                    )
-                ):
-                    stagnation_rejects = 0
-                last_appended = False
-            seen_states.add(state)
-            if state != previous_state:
-                unchanged_turns = unchanged_reloads = 0
-            elif last_action:
-                unchanged_turns += 1
-                if last_action == "reload":
-                    unchanged_reloads += 1
-                if unchanged_turns >= 3 or unchanged_reloads >= 2:
-                    feedback.update(
-                        stagnated=True, unchangedTurns=unchanged_turns, hint=STAGNATION_HINT
-                    )
-            # Rejected proposals and exclusions do not execute a browser action.
-            previous_state, last_action = state, None
-            answer = await self.ask(
-                case,
-                row,
-                phase="record",
-                snapshot=snapshot,
-                feedback=feedback,
-                memory=memory,
-                triedDeadEnds=tried_dead_ends,
-            )
-            note = answer.get("memory")
-            if isinstance(note, str) and note.strip():
-                memory = self.clean(note.strip())[:500]
-            if answer.get("done") is True:
-                _complete(row)
-                return
-            index = answer["sourceStepNo"]
-            if type(index) is not int or not 1 <= index <= len(row["stepMapping"]):
-                raise ValueError
-            mapping = row["stepMapping"][index - 1]
-            quote = answer.get("quote", "")
-            prior = "".join(e["quote"] for e in mapping["expectationCoverage"])
-            if not isinstance(quote, str) or not mapping["sourceExpected"].startswith(
-                prior + quote
-            ):
-                raise ValueError
-            if reason := answer.get("excluded"):
-                if not quote or not isinstance(reason, str):
-                    raise ValueError
-                mapping["expectationCoverage"].append(
-                    dict(quote=quote, status="excluded", stepOrder=None, reason=reason)
-                )
-                if reason not in row["limitations"]:
-                    row["limitations"].append(reason)
-                continue
-            keyword = answer["step"]["keyword"]
-            implicit_open = (
-                dict(
-                    orderNo=1,
-                    stepName="打开测试页面",
-                    keyword="open",
-                    operationValue="{{baseUrl}}",
-                    enabled=True,
-                    continueOnFailure=False,
-                )
-                if not steps and keyword != "open"
-                else None
-            )
-            step = dict(
-                answer["step"],
-                orderNo=len(steps) + (2 if implicit_open else 1),
-                enabled=True,
-                continueOnFailure=False,
-            )
-            if quote and not keyword.startswith("assert_"):
-                raise ValueError
-            label = answer.get("semanticLabel", "")
-            key = (route, answer.get("containerMarker", ""), label)
-            cached = self.cache.get(key)
-            if cached and (
-                not step.get("locatorValue") or all(step.get(k) == v for k, v in cached.items())
-            ):
-                step.update(cached)
-                row["metrics"]["cacheHits"] += 1
-            if "saveTo" in step:
-                step["saveTo"] = normalize_save_to(step, field_path="step")
-            action_sig = (
-                route,
-                keyword,
-                str(step.get("locatorType") or ""),
-                str(step.get("locatorValue") or ""),
-            )
-            exploratory = not (quote or step.get("saveTo") or keyword.startswith("assert_"))
-            repeated_dead_end = exploratory and (index, state, action_sig) in dead_end_actions
-            input_sig = (
-                route,
-                str(step.get("locatorType") or ""),
-                str(step.get("locatorValue") or ""),
-                str(step.get("operationValue") or ""),
-            )
-            repeated_input = exploratory and keyword == "input" and input_sig in recent_inputs
-            count_action = exploratory and keyword in {"click", "dblclick", "reload"}
-            action_key = (index, *action_sig)
-            loop_detected = (
-                repeated_dead_end
-                or repeated_input
-                or (count_action and same_action_count[action_key] >= 3)
-            )
-            too_many_sleeps = keyword == "sleep" and consecutive_sleeps >= 2
-            unchanged_reload = (
-                keyword == "reload" and unchanged_turns >= 2 and unchanged_reloads > 0
-            )
-            if loop_detected or too_many_sleeps or unchanged_reload:
-                stagnation_rejects += 1
-                if stagnation_rejects >= 3:
-                    raise Blocked(
-                        "test_data",
-                        "探索多次进入相同无效路径且未找到目标控件，请检查功能步骤描述或在重试时补充探索提示"
-                        if loop_detected
-                        else "页面连续等待无变化，请检查是否进入错误菜单或在重试时补充入口提示",
-                    )
-                if loop_detected:
-                    feedback = dict(
-                        loopDetected=True,
-                        stagnated=True,
-                        hint=(
-                            "该输入框已填入相同值（快照中显示为 <filled>），禁止重复 input；"
-                            "请继续填写下一个字段或点击按钮"
-                            if repeated_input
-                            else "该操作先前已尝试并折返到原页面，禁止重复执行；"
-                            "请检查当前页面其他控件或同级菜单，若确认不存在再报告阻塞"
-                            if repeated_dead_end
-                            else "当前功能步骤已执行三次相同操作，禁止重复执行；请检查其他控件或同级菜单"
-                        ),
-                    )
-                elif too_many_sleeps:
-                    feedback = {
-                        "stagnated": True,
-                        "consecutiveSleeps": consecutive_sleeps,
-                        "hint": "页面连续等待无变化，禁止继续 sleep；请检查同级菜单/页签或其他入口，"
-                        "若已排查全部候选入口仍无数据再报告阻塞",
-                    }
-                else:
-                    feedback = dict(
-                        stagnated=True, unchangedTurns=unchanged_turns, hint=STAGNATION_HINT
-                    )
-                continue
-            _yaml(
-                [
-                    dict(
-                        row,
-                        stepsJson=steps + ([implicit_open] if implicit_open else []) + [step],
-                    )
-                ]
-            )
-            wrote_before = browser.wrote
-            result = await self.act(browser, step, suffix, case_id=case["caseId"])
-            last_action = keyword
-            consecutive_sleeps = consecutive_sleeps + 1 if keyword == "sleep" else 0
-            if result.get("ambiguous") or result.get("timing"):
-                failures += 1
-                if failures >= 4:
-                    raise Blocked("locator_ambiguous", "页面无法唯一定位目标")
-                feedback = {"failedStep": step, "locatorAmbiguous": bool(result.get("ambiguous"))}
-                if result.get("ambiguous") and self.root:
-                    feedback["locatorHints"] = await asyncio.to_thread(
-                        _hints, self.root, label or step.get("locatorValue", ""), row["metrics"]
-                    )
-                if browser.wrote:
-                    raise Blocked("test_data", "已提交，请查证结果后再试")
-                continue
-            if count_action:
-                same_action_count[action_key] += 1
-            if keyword == "input":
-                recent_inputs.add(input_sig)
-            elif keyword in {"open", "reload", "click", "dblclick", "press", "clear"}:
-                recent_inputs.clear()
-            if label and "locatorValue" in step:
-                pending[key] = (step["orderNo"], step["locatorValue"])
-            failures = 0
-            if implicit_open is not None:
-                step_meta.append(
-                    dict(
-                        state_before=state,
-                        state_after=state,
-                        source_step_no=index,
-                        action_sig=(route, "open", "", ""),
-                        step_name=implicit_open["stepName"],
-                        prunable=False,
-                    )
-                )
-                steps.append(implicit_open)
-                mapping["mappedStepOrders"].append(len(steps))
-            step_wrote = bool(result.get("wrote")) or (not wrote_before and browser.wrote)
-            step_meta.append(
-                dict(
-                    state_before=state,
-                    state_after=None,
-                    source_step_no=index,
-                    action_sig=action_sig,
-                    step_name=str(step.get("stepName") or keyword),
-                    prunable=exploratory and not step_wrote and keyword != "open",
-                )
-            )
-            last_appended = True
-            steps.append(step)
-            mapping["mappedStepOrders"].append(len(steps))
-            if quote:
-                mapping["expectationCoverage"].append(
-                    dict(quote=quote, status="covered", stepOrder=len(steps), reason="")
-                )
-            feedback = {"mismatch": bool(result.get("mismatch"))}
-            if feedback["mismatch"]:
-                # Freeze the observed expectation immediately. Replay is the authority.
-                self.mismatched_orders.add(step["orderNo"])
-                return
-        raise Blocked("locator_ambiguous", "未能在探索预算内完成定位")
-
-    async def repair(self, case: dict, row: dict, credentials: dict, templates: list[dict]) -> None:
+    async def repair(self, case: dict, row: dict, templates: list[dict]) -> None:
         evidence = row["replay"]
         order = evidence["failedStepOrder"]
         if type(order) is not int or not 1 <= order <= len(templates):
             raise Blocked("repair_exhausted", "回放缺少失败步骤序号")
-        patch = await self.ask(
-            case, row, phase="repair", failure=evidence, failedStep=templates[order - 1]
-        )
         target = templates[order - 1]
-        if "locatorValue" in patch and "locatorValue" in target:
+        hints = []
+        if self.root and target.get("locatorValue"):
+            hints = await asyncio.to_thread(
+                _hints, self.root, target["locatorValue"], row["metrics"]
+            )
+        patch = await self.ask(
+            case, row, phase="repair", failure=evidence, failedStep=target, locatorHints=hints
+        )
+        if self.clean(patch) != patch:
+            raise Blocked("test_data", "修复步骤包含敏感信息")
+        fields = set(patch)
+        if (
+            fields in ({"locatorValue"}, {"locatorValue", "locatorType"})
+            and "locatorValue" in target
+        ):
             if target in self.state_assertions:
                 # A switch state is part of the locator. Never repair it away.
                 raise Blocked("repair_exhausted", "不能替换可见性断言中的状态条件")
@@ -538,15 +223,17 @@ class Recording:
                 locatorValue=patch["locatorValue"],
                 locatorType=patch.get("locatorType", target["locatorType"]),
             )
-        elif "timeoutMs" in patch and target["keyword"] in {
+        elif fields == {"timeoutMs"} and target["keyword"] in {
             "assert_visible",
-            "assert_hidden",
             "sleep",
         }:
-            if int(patch["timeoutMs"]) <= int(target["operationValue"]):
-                raise ValueError
+            if (
+                type(patch["timeoutMs"]) is not int
+                or not int(target["operationValue"]) < patch["timeoutMs"] <= 30000
+            ):
+                raise Blocked("repair_exhausted", "等待时间超出录制范围")
             target["operationValue"] = str(patch["timeoutMs"])
-        elif type(patch.get("waitMs")) is int and 0 < patch["waitMs"] <= 10000:
+        elif fields == {"waitMs"} and type(patch["waitMs"]) is int and 0 < patch["waitMs"] <= 10000:
             if order == 1 and target["keyword"] == "open":
                 raise Blocked("environment", evidence["errorMessage"] or "测试页面打开超时")
             templates.insert(
@@ -575,31 +262,25 @@ class Recording:
         else:
             raise Blocked("repair_exhausted", "仅允许修复定位和等待，禁止修改断言预期")
         _yaml([dict(row, stepsJson=templates)])
-        # Check the repaired target in a fresh guarded browser before handing it to replay.
-        async with RecordedBrowser.start(credentials, self.settings, self.preview) as browser:
-            suffix = uuid4().hex[:12]
-            for step in templates:
-                result = await self.act(
-                    browser,
-                    step,
-                    suffix,
-                    case_id=case["caseId"],
-                    repair_round=row["repairRounds"],
+        from .browser_use_recorder import BrowserUseRecorder
+
+        verifier = BrowserUseRecorder(self, case, row)
+        async with asyncio.timeout(self.settings.browser_exploration_seconds):
+            self.mismatched_orders.update(
+                await verify_repaired_steps(
+                    verifier.browser, self.settings, templates, verifier.render
                 )
-                if result.get("ambiguous") or result.get("timing"):
-                    raise Blocked("locator_ambiguous", "修复后仍无法唯一定位")
-            await browser.finish()
+            )
 
     async def record(
         self, case: dict, row: dict, *, case_index: int = 1, total_cases: int = 1
     ) -> None:
         self.state_assertions.clear()
         self.mismatched_orders.clear()
-        credentials = {"url": self.env["baseUrl"], "writeMode": self.mode}
+        self.login_variables.clear()
         if path := self.meta.get("uiSurfaceBrowserUrl"):
             data = await asyncio.to_thread(read_task_input, self.client, path)
             if data and data.get("loginNote"):
-                credentials["loginNote"] = data["loginNote"]
                 self.secrets.add(data["loginNote"])
                 # Only references to existing replayable variables can leave the bridge.
                 self.login_variables = [
@@ -607,7 +288,6 @@ class Recording:
                     for name in self.env.get("variableNames", [])
                     if "{{" + name + "}}" in data["loginNote"]
                 ]
-        pending = {}
         start = time.monotonic()
         if self.preview is not None:
             self.preview.emit_phase(
@@ -620,17 +300,9 @@ class Recording:
             )
         try:
             async with asyncio.timeout(self.settings.browser_exploration_seconds):
-                if self.engine == "browser_use":
-                    from .browser_use_recorder import explore_browser_use
+                from .browser_use_recorder import explore_browser_use
 
-                    wrote = await explore_browser_use(self, case, row)
-                else:
-                    async with RecordedBrowser.start(
-                        credentials, self.settings, self.preview
-                    ) as browser:
-                        await self.explore(case, row, browser, pending)
-                        await browser.finish()
-                        wrote = browser.wrote
+                wrote = await explore_browser_use(self, case, row)
         finally:
             row["metrics"]["exploreDurationMs"] = int((time.monotonic() - start) * 1000)
         templates = row["stepsJson"]
@@ -662,18 +334,11 @@ class Recording:
             if decision == "success":
                 _complete(row)
                 row["status"] = "verified" if row["coverage"] == "full" else "partial"
-                if not row["repairRounds"]:
-                    for key, (order, value) in pending.items():
-                        if "__RUN_SUFFIX__" not in value:
-                            self.cache[key] = dict(
-                                locatorType=templates[order - 1]["locatorType"], locatorValue=value
-                            )
                 return
             if decision == "suspected_defect":
                 try:
                     _complete(row)
                 except Blocked:
-                    # MCP may freeze a mismatch before the remaining steps are mapped.
                     row["coverage"] = "excluded"
                 row.update(
                     status=decision,
@@ -698,7 +363,7 @@ class Recording:
                     repair_round=row["repairRounds"],
                     message=f"正在执行第 {row['repairRounds']} 轮自动修复",
                 )
-            await self.repair(case, row, credentials, templates)
+            await self.repair(case, row, templates)
 
     async def run(self, progress: Callable) -> list[dict]:
         cases = self.meta.get("functionalCases")

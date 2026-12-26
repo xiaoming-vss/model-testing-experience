@@ -18,10 +18,9 @@ from testing_agent_ai_worker.platform.task_reads import post_task_input
 
 from .browser_use_session import GuardedPage
 from .dom_locator_synthesizer import StateCheck, synthesize_locator
-from .recorded_browser import Blocked
 from .recorded_executor import Recording, _complete, _yaml
+from .recorded_guards import Blocked
 from .recorded_replay import BLOCKS
-from .surface_browser import origin_of
 from .ui_variable_template import TOKEN_PATTERN, parse_tokens
 
 if TYPE_CHECKING:
@@ -42,13 +41,6 @@ _RULES = """请在已打开的测试环境中实际执行单条功能用例。�
 - 当前状态、文字或网址与 expected 不符时，仍按 expected 断言，禁止改成实际值，继续录完所有步骤和预期后再调用 done。
 - 仅对平台无法表达的预期（如布局次序、悬停）调用 exclude_expectation 并说明原因，禁止跳过失败断言。
 - 无法继续请 report_blocked(category, reason)。完成全部步骤和预期后调用 done。"""
-
-_ACTION_LABEL = """el => {
-  const button=el.closest('button,a,[role=button]') || el;
-  const submit=el.form?.querySelector('button[type=submit],input[type=submit],button:not([type])');
-  return [button.innerText,button.title,button.getAttribute('aria-label'),button.getAttribute('value'),
-      button.getAttribute('href'),submit?.innerText,submit?.getAttribute('value')].filter(Boolean).join(' ');
-}"""
 
 
 def _vision_error(exc: Exception) -> bool:
@@ -96,7 +88,7 @@ class BrowserUseRecorder:
                 self.browser.sensitive[name] = value
                 self.recording.secrets.update((value, quote(value, safe="")))
 
-    async def _render(self, keyword: str, template: str) -> str:
+    async def render(self, keyword: str, template: str) -> str:
         await self.resolve([t.name for t in parse_tokens(template)])
 
         def replace(match: re.Match) -> str:
@@ -204,7 +196,7 @@ class BrowserUseRecorder:
             step["operationValue"] = value
         if comparator:
             step["comparator"] = comparator
-        rendered = await self._render(keyword, value) if value else ""
+        rendered = await self.render(keyword, value) if value else ""
         box = None
         mismatch = False
         start = time.monotonic()
@@ -237,35 +229,13 @@ class BrowserUseRecorder:
                     box = await element.bounding_box()
                     self._validate(step)
                     self._emit(step, "running", box)
-                    if keyword in {"click", "press"}:
-                        browser.guard_action(await element.evaluate(_ACTION_LABEL))
-                        if keyword == "click":
-                            await element.click()
-                        else:
-                            await element.press(rendered)
-                    elif keyword == "input":
-                        if await element.get_attribute("type") == "password" and not parse_tokens(
-                            value
-                        ):
-                            raise Blocked("auth", "密码必须使用环境变量")
-                        await element.fill(rendered)
-                    elif keyword == "assert_visible":
-                        mismatch = not locator["actual_matches"] or not await element.is_visible()
-                    elif keyword == "assert_text":
-                        actual = (await element.text_content() or "").strip()
-                        mismatch = (
-                            actual != rendered if comparator == "eq" else rendered not in actual
-                        )
+                    mismatch = await browser.perform_on_element(element, step, rendered)
+                    if keyword == "assert_visible":
+                        mismatch |= not locator["actual_matches"]
             else:
                 self._validate(step)
                 self._emit(step, "running", None)
-                if keyword == "open":
-                    if origin_of(rendered) != browser.origin:
-                        raise Blocked("environment", "禁止跨源访问")
-                    await browser.page.goto(rendered, wait_until="domcontentloaded", timeout=20000)
-                else:
-                    actual = browser.page.url
-                    mismatch = actual != rendered if comparator == "eq" else rendered not in actual
+                mismatch = await browser.perform_on_page(step, rendered)
             browser.check()
         except ValueError:
             raise

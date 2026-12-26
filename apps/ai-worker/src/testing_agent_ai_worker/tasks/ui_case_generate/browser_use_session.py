@@ -1,13 +1,12 @@
 """A single guarded Chromium page shared by Playwright and Browser-Use over CDP."""
 
+import asyncio
 import base64
-import json
 import logging
 import os
 import re
-import shutil
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,9 +25,10 @@ from playwright.async_api import (
 
 from testing_agent_ai_worker.config.models import UiGenerationConfig
 
-from .recorded_browser import HIGH_RISK, LOGIN, MUTATION, Blocked
+from .dom_locator_synthesizer import replay_locator
+from .recorded_guards import HIGH_RISK, LOGIN, MUTATION, Blocked, BrowserUnavailable, origin_of
 from .recorded_live_preview import RecordedLivePreview
-from .surface_browser import BrowserUnavailable, origin_of
+from .ui_variable_template import parse_tokens
 
 
 def _configure_sdk() -> None:
@@ -49,17 +49,27 @@ _configure_sdk()
 
 
 def chromium_path(browser: BrowserType, configured: str = "") -> str:
-    """The deployed image installs the MCP package's Chromium revision."""
+    if configured:
+        return configured
     path = Path(browser.executable_path)
-    if configured or path.is_file():
-        return configured or str(path)
-    cli = Path(shutil.which("playwright-mcp") or "node_modules/.bin/playwright-mcp")
-    manifest = cli.resolve().parents[2] / "playwright-core/browsers.json"
-    if manifest.is_file():
-        for item in json.loads(manifest.read_text())["browsers"]:
-            if item["name"] == "chromium":
-                return re.sub(r"chromium-\d+", "chromium-" + item["revision"], str(path))
+    if path.is_file():
+        return str(path)
+    if len(path.parents) >= 3:
+        cache = path.parents[2]
+        for revision in sorted(cache.glob("chromium-*"), reverse=True):
+            for folder in ("chrome-linux64", "chrome-linux"):
+                candidate = revision / folder / "chrome"
+                if candidate.is_file():
+                    return str(candidate)
     raise BrowserUnavailable("请安装 Chromium 或指定 browser_executable_path")
+
+
+_ACTION_LABEL = """el => {
+  const button=el.closest('button,a,[role=button]') || el;
+  const submit=el.form?.querySelector('button[type=submit],input[type=submit],button:not([type])');
+  return [button.innerText,button.title,button.getAttribute('aria-label'),button.getAttribute('value'),
+      button.getAttribute('href'),submit?.innerText,submit?.getAttribute('value')].filter(Boolean).join(' ');
+}"""
 
 
 class GuardedPage:
@@ -91,6 +101,44 @@ class GuardedPage:
         if not self.write and re.search(MUTATION, compact, re.I):
             raise Blocked("write_mode_required", "只读模式禁止写入")
         self.login = bool(re.search(LOGIN, compact, re.I))
+
+    async def perform_on_element(self, element: ElementHandle, step: dict, value: str) -> bool:
+        """Use the same checked node for risk assessment and execution. Return any mismatch."""
+        keyword = step["keyword"]
+        if keyword in {"click", "press"}:
+            self.guard_action(await element.evaluate(_ACTION_LABEL))
+            if keyword == "click":
+                await element.click()
+            else:
+                await element.press(value)
+        elif keyword == "input":
+            if await element.get_attribute("type") == "password" and not parse_tokens(
+                step["operationValue"]
+            ):
+                raise Blocked("auth", "密码必须使用环境变量")
+            await element.fill(value)
+        elif keyword == "assert_visible":
+            return not await element.is_visible()
+        elif keyword == "assert_text":
+            actual = (await element.text_content() or "").strip()
+            return actual != value if step["comparator"] == "eq" else value not in actual
+        else:
+            raise Blocked("repair_exhausted", "不支持的录制操作")
+        return False
+
+    async def perform_on_page(self, step: dict, value: str) -> bool:
+        if step["keyword"] == "open":
+            if origin_of(value) != self.origin:
+                raise Blocked("environment", "禁止跨源访问")
+            await self.page.goto(value, wait_until="domcontentloaded", timeout=20000)
+        elif step["keyword"] == "assert_url":
+            actual = self.page.url
+            return actual != value if step["comparator"] == "eq" else value not in actual
+        elif step["keyword"] == "sleep" and 0 < int(value) <= 30000:
+            await asyncio.sleep(int(value) / 1000)
+        else:
+            raise Blocked("repair_exhausted", "不支持的录制操作")
+        return False
 
     def _settle(self, request: Request, failed: bool) -> None:
         if request in self.pending:
@@ -171,6 +219,22 @@ class GuardedPage:
                     summary.screenshot = None
                 return summary
 
+        async with self.playwright_page(settings) as tmp:
+            port, path = (Path(tmp) / "DevToolsActivePort").read_text().splitlines()
+            self.session = Session(
+                cdp_url=f"ws://127.0.0.1:{port}{path}",
+                allowed_domains=[self.origin + "/"],
+                enable_default_extensions=False,
+                captcha_solver=False,
+                accept_downloads=False,
+                downloads_path=tmp,
+                headless=True,
+                keep_alive=False,
+            )
+            yield
+
+    @asynccontextmanager
+    async def playwright_page(self, settings: UiGenerationConfig) -> AsyncIterator[str]:
         async with async_playwright() as pw:
             with TemporaryDirectory(prefix="mtx-browser-use-") as tmp:
                 context = await pw.chromium.launch_persistent_context(
@@ -199,18 +263,7 @@ class GuardedPage:
                     self.cdp = await context.new_cdp_session(self.page)
                     self.cdp.on("Fetch.requestPaused", self._check_redirect)
                     await self.cdp.send("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
-                    port, path = (Path(tmp) / "DevToolsActivePort").read_text().splitlines()
-                    self.session = Session(
-                        cdp_url=f"ws://127.0.0.1:{port}{path}",
-                        allowed_domains=[self.origin + "/"],
-                        enable_default_extensions=False,
-                        captcha_solver=False,
-                        accept_downloads=False,
-                        downloads_path=tmp,
-                        headless=True,
-                        keep_alive=False,
-                    )
-                    yield
+                    yield tmp
                 finally:
                     await context.close()
 
@@ -279,3 +332,52 @@ class GuardedPage:
                         ts=time.time(),
                     )
                 )
+
+
+async def verify_repaired_steps(
+    browser: GuardedPage,
+    settings: UiGenerationConfig,
+    steps: list[dict],
+    render: Callable[[str, str], Awaitable[str]],
+) -> set[int]:
+    """Check all locators in isolation. Independent replay decides assertion failures."""
+    mismatches = set()
+    try:
+        async with browser.playwright_page(settings):
+            for step in steps:
+                browser.check()
+                keyword = step["keyword"]
+                value = await render(keyword, str(step.get("operationValue", "")))
+                if "locatorValue" in step:
+                    selector = step["locatorValue"]
+                    if "{{" in selector:
+                        raise Blocked("locator_ambiguous", "修复定位必须使用静态标识")
+                    locator = replay_locator(browser.page, step["locatorType"], selector)
+                    if keyword == "assert_visible":
+                        if not 0 < int(value) <= 30000:
+                            raise Blocked("repair_exhausted", "等待时间超出录制范围")
+                        await locator.wait_for(state="visible", timeout=int(value))
+                        mismatch = False
+                    else:
+                        element = await locator.element_handle()
+                        try:
+                            mismatch = await browser.perform_on_element(element, step, value)
+                        finally:
+                            await element.dispose()
+                else:
+                    mismatch = await browser.perform_on_page(step, value)
+                browser.login = False
+                browser.check()
+                if mismatch:
+                    mismatches.add(step["orderNo"])
+                await browser.frame()
+            browser.check(finish=True)
+            if browser.wrote:
+                raise Blocked("test_data", "写入结果需先查证，禁止自动重复提交")
+    except Error:
+        if browser.blocked:
+            raise browser.blocked from None
+        if browser.wrote:
+            raise Blocked("test_data", "提交结果不明，请先查证") from None
+        raise Blocked("locator_ambiguous", "修复后仍无法唯一定位或执行步骤") from None
+    return mismatches

@@ -22,9 +22,11 @@ from testing_agent_ai_worker.tasks.ui_case_generate.dom_locator_synthesizer impo
     replay_locator,
     synthesize_locator,
 )
-from testing_agent_ai_worker.tasks.ui_case_generate.recorded_browser import Blocked
 from testing_agent_ai_worker.tasks.ui_case_generate.recorded_executor import Recording, _row, _yaml
-from testing_agent_ai_worker.tasks.ui_case_generate.surface_browser import BrowserUnavailable
+from testing_agent_ai_worker.tasks.ui_case_generate.recorded_guards import (
+    Blocked,
+    BrowserUnavailable,
+)
 from tests.unit.tasks.ui_case_generate.test_source_dispatch import _task
 
 LABELS = ["自动AI标注", "语义标注", "2D标注", "3D标注", "深度信息"]
@@ -132,7 +134,7 @@ def fixture(test, base="https://example.org", settings=None):
     root = Path(test.enterContext(tempfile.TemporaryDirectory()))
     skill = root / "skills/mtx-record-ui-test-case"
     (skill / "prompts").mkdir(parents=True)
-    for file in ["SKILL.md", "prompts/record.md", "prompts/repair.md"]:
+    for file in ["SKILL.md", "prompts/repair.md"]:
         (skill / file).write_text(file)
     client = Mock()
     client.post.return_value = {
@@ -142,7 +144,7 @@ def fixture(test, base="https://example.org", settings=None):
     recording = Recording(
         task,
         client,
-        settings or UiGenerationConfig(recorded_engine="browser_use"),
+        settings or UiGenerationConfig(),
         root,
         "",
         AsyncMock(),
@@ -187,6 +189,78 @@ class BrowserUseTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.row = _row(self.case)
         self.rec = BrowserUseRecorder(self.recording, self.case, self.row)
+
+    async def test_repair_rechecks_locators_and_credentials_in_fresh_browser(self):
+        steps = [
+            dict(keyword="open", operationValue="{{baseUrl}}"),
+            dict(
+                keyword="input",
+                locatorType="placeholder",
+                locatorValue="密码",
+                operationValue="{{password}}",
+            ),
+            dict(keyword="click", locatorType="css", locatorValue="#old"),
+            dict(
+                keyword="assert_visible",
+                locatorType="text",
+                locatorValue="已登录",
+                operationValue="1000",
+            ),
+            dict(
+                keyword="assert_text",
+                locatorType="text",
+                locatorValue="已登录",
+                operationValue="已登录",
+                comparator="eq",
+            ),
+        ]
+        for order, step in enumerate(steps, 1):
+            step.update(
+                orderNo=order, stepName=step["keyword"], enabled=True, continueOnFailure=False
+            )
+        self.row["replay"]["failedStepOrder"] = 3
+        self.recording.ask = AsyncMock(
+            return_value=dict(locatorType="role", locatorValue="button::登录")
+        )
+        with patch.object(
+            GuardedPage, "start", side_effect=AssertionError("unexpected agent session")
+        ):
+            await self.recording.repair(self.case, self.row, steps)
+        self.assertEqual(steps[2]["locatorValue"], "button::登录")
+        self.assertEqual(self.recording.mismatched_orders, set())
+        self.assertEqual(steps[1]["operationValue"], "{{password}}")
+        self.assertIn("Secret42!", self.recording.secrets)
+        self.assertNotIn("Secret42!", str(self.recording.preview.mock_calls))
+        self.recording.preview.emit_frame.assert_called()
+
+    async def test_repair_rejects_ambiguous_and_unsafe_targets(self):
+        for mode, selector, category in [
+            ("read_only", "保存", "write_mode_required"),
+            ("allow_write", "全部删除", "high_risk_action"),
+            ("allow_write", "button", "locator_ambiguous"),
+        ]:
+            with self.subTest(mode=mode, selector=selector):
+                self.recording.mode = mode
+                steps = [
+                    dict(keyword="open", operationValue="{{baseUrl}}"),
+                    dict(keyword="click", locatorType="css", locatorValue="#old"),
+                ]
+                for order, step in enumerate(steps, 1):
+                    step.update(
+                        orderNo=order,
+                        stepName=step["keyword"],
+                        enabled=True,
+                        continueOnFailure=False,
+                    )
+                self.row["replay"]["failedStepOrder"] = 2
+                self.recording.ask = AsyncMock(
+                    return_value=dict(
+                        locatorType="css" if selector == "button" else "text", locatorValue=selector
+                    )
+                )
+                with self.assertRaises(Blocked) as blocked:
+                    await self.recording.repair(self.case, self.row, steps)
+                self.assertEqual(blocked.exception.category, category)
 
     async def test_redirect_and_network_write_are_blocked(self):
         hits = []
@@ -353,21 +427,35 @@ class BrowserUseTests(unittest.IsolatedAsyncioTestCase):
 class RoutingTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {}))
-        for name in ("MTX_UI_RECORDED_ENGINE", "MTX_BROWSER_USE_VISION"):
-            os.environ.pop(name, None)
+        os.environ.pop("MTX_BROWSER_USE_VISION", None)
+
+    def test_chromium_path_prefers_configuration_then_playwright_then_local_cache(self):
+        cache = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        default = cache / "chromium-1234/chrome-linux64/chrome"
+        browser = Mock(executable_path=str(default))
+        with self.assertRaises(BrowserUnavailable):
+            chromium_path(browser)
+        for folder in ("chrome-linux", "chrome-linux64"):
+            fallback = cache / "chromium-1111" / folder / "chrome"
+            fallback.parent.mkdir(parents=True)
+            fallback.touch()
+            self.assertEqual(chromium_path(browser), str(fallback))
+        default.parent.mkdir(parents=True)
+        default.touch()
+        self.assertEqual(chromium_path(browser), str(default))
+        self.assertEqual(chromium_path(browser, "/opt/browser"), "/opt/browser")
 
     def test_options(self):
         settings = UiGenerationConfig()
-        self.assertEqual(settings.recorded_engine, "mcp")
-        self.assertEqual(settings.recording_options(), ("mcp", True))
+        self.assertTrue(settings.vision_enabled())
+        self.assertFalse(UiGenerationConfig(browser_use_vision=False).vision_enabled())
         self.assertEqual(settings.browser_use_max_steps, 60)
         for n in [4, 121]:
             with self.assertRaises(ValueError):
                 UiGenerationConfig(browser_use_max_steps=n)
-        os.environ["MTX_UI_RECORDED_ENGINE"] = "browser_use"
         for raw in ("1", "true", "0", "false"):
             os.environ["MTX_BROWSER_USE_VISION"] = raw
-            self.assertEqual(settings.recording_options(), ("browser_use", raw in {"true", "1"}))
+            self.assertEqual(settings.vision_enabled(), raw in {"true", "1"})
 
     def test_provider_and_tool_allowlist(self):
         from browser_use import ChatAnthropic, ChatOpenAI
@@ -437,9 +525,8 @@ class RoutingTests(unittest.TestCase):
             (True, False, dict(status="success")),
         ]:
             with self.subTest(env=env, matches=matches, replay=replay):
-                settings = UiGenerationConfig(recorded_engine="mcp" if env else "browser_use")
-                if env:
-                    os.environ["MTX_UI_RECORDED_ENGINE"] = "browser_use"
+                settings = UiGenerationConfig()
+                os.environ["MTX_BROWSER_USE_VISION"] = "0" if env else "1"
                 rec, case = fixture(self, settings=settings)
                 rec.meta["uiSurfaceBrowserUrl"] = "/browser"
                 case["content"]["steps"] = [
@@ -543,6 +630,7 @@ class RoutingTests(unittest.TestCase):
                         client=rec.client,
                         agent_config=rec.agent_config,
                     )
+                self.assertEqual(constructor.call_args.kwargs["use_vision"], not env)
                 artifact = json.loads(result.intermediate_json_text)["uiRecordedCases"]
                 self.assertEqual(artifact["schemaVersion"], "ui_recorded_cases/1.0")
                 row = artifact["cases"][0]
@@ -668,5 +756,5 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         self.row["replay"]["failedStepOrder"] = 1
         self.recording.ask = AsyncMock(return_value=dict(locatorType="css", locatorValue="button"))
         with self.assertRaises(Blocked):
-            await self.recording.repair(self.case, self.row, {}, self.row["stepsJson"])
+            await self.recording.repair(self.case, self.row, self.row["stepsJson"])
         self.assertEqual(self.row["stepsJson"][0]["locatorValue"], "#target")

@@ -328,7 +328,6 @@ class HttpClaimTaskSource:
                     "workflowVersion": snapshot_task.workflow_version,
                     "uiWorkflowVersion": (raw_snapshot.get("run") or {}).get("uiWorkflowVersion"),
                     "apiWorkflowVersion": (raw_snapshot.get("run") or {}).get("apiWorkflowVersion"),
-                    "uiSurfaceMaterial": (raw_snapshot.get("run") or {}).get("uiSurfaceMaterial"),
                     "uiSurfaceBrowserUrl": (raw_snapshot.get("run") or {}).get(
                         "uiSurfaceBrowserUrl"
                     ),

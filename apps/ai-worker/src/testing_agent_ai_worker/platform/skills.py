@@ -30,15 +30,12 @@ from testing_agent_ai_worker.skill_names import (
     TEST_ORDER_GRAPH_SKILL,
     TEST_REPORT_SKILL,
     UI_RECORDED_SKILL,
-    UI_SURFACE_SKILL,
-    UI_SURFACE_VERIFY_SKILL,
 )
 from testing_agent_ai_worker.tasks.api_case_generate.contracts import api_stage_skill
 from testing_agent_ai_worker.tasks.api_interface_match.contracts import match_skill
 from testing_agent_ai_worker.tasks.functional_case_generate.checkpoint import functional_stage_skill
 from testing_agent_ai_worker.tasks.requirement_analysis.document_type import extraction_skill
-from testing_agent_ai_worker.tasks.ui_case_generate.artifacts import UI_SKILLS
-from testing_agent_ai_worker.tasks.ui_case_generate.chain import is_recorded, validate_ui_stage_task
+from testing_agent_ai_worker.tasks.ui_case_generate.chain import validate_ui_stage_task
 
 REQUIREMENT_SKILLS = {
     "requirement_review": REQUIREMENT_REVIEW_SKILL,
@@ -68,11 +65,7 @@ def required_skills(task: Task) -> list[str]:
         return [api_stage_skill(task)]
     if task.task_type == "ui_case_generate":
         validate_ui_stage_task(task)
-        if is_recorded(task):
-            return [UI_RECORDED_SKILL]
-        if task.current_stage == "ui_surface" and task.payload.metadata.get("uiSurfaceMaterial"):
-            return [UI_SURFACE_SKILL, UI_SURFACE_VERIFY_SKILL]
-        return [UI_SKILLS[task.current_stage]]
+        return [UI_RECORDED_SKILL]
     if task.task_type == "requirement_analysis":
         if task.payload.metadata.get("workflowVersion", 2) != 2:
             raise UserFacingError("不支持的需求分析工作流版本")
