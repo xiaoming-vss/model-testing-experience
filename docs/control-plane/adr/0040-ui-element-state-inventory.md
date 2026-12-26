@@ -3,7 +3,7 @@
 - 状态：已取代
 - 日期：2026-11-30
 - 取代：—
-- 被取代：[ADR 0041](0041-source-first-ui-surface-verification.md)
+- 被取代：[ADR 0041](0041-source-first-ui-surface-verification.md)、[ADR 0096](0096-single-stage-browser-use-ui-recording.md)
 - 关联：[ADR 0033](0033-software-repository-ui-element-library.md)、[ADR 0039](0039-requirement-driven-ui-element-checklist.md)
 
 ## 背景

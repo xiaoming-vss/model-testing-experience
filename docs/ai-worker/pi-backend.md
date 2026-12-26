@@ -1,6 +1,6 @@
 # Pi 后端
 
-[UI 用例三阶段执行协议](../control-plane/ui-three-stage-generation.md)
+[UI 录制生成](../control-plane/ui-recorded-generation.md)
 
 Pi 是 `apps/ai-worker` 内的一个执行底座，不是独立项目。业务层通过 `agent/` 门面调用固定版本 Pi 1.3.0 的 RPC；任务类型、技能下载、阶段检查点、产物验证和控制面协议与 Nanobot 后端完全一致。
 

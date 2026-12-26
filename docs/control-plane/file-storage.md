@@ -1,6 +1,6 @@
 # 统一 S3 文件存储
 
-平台采用私有桶：前端通过短期签名 POST 直传，Worker 在下载时申请短期 GET URL 后直接读取；性能 Worker 的数据文件和 API Worker 的 multipart 文件例外，由控制面按运行快照流式返回字节。控制面保管凭证、核验对象、管理项目权限和文件关联。已接入需求文档、项目上传技能包、UI 截图/Trace、性能用例 CSV/JSON 数据文件及 API 用例 multipart 文件；UI 生成源码已改为仓库画像版本 pin，不再上传源码包。Bug 附件可复用通用上传能力；继续优化图片复用 `attachment` 用途并关联 `ai_generate_run`。报告目前在内存中按需导出，未依赖本地文件持久化。
+平台采用私有桶：前端通过短期签名 POST 直传，Worker 在下载时申请短期 GET URL 后直接读取；性能 Worker 的数据文件和 API Worker 的 multipart 文件例外，由控制面按运行快照流式返回字节。控制面保管凭证、核验对象、管理项目权限和文件关联。已接入需求文档、项目上传技能包、UI 截图/Trace、性能用例 CSV/JSON 数据文件及 API 用例 multipart 文件；UI 录制可选绑定前端仓库及冻结提交，不再上传源码包。Bug 附件可复用通用上传能力；继续优化图片复用 `attachment` 用途并关联 `ai_generate_run`。报告目前在内存中按需导出，未依赖本地文件持久化。
 
 ## 配置和部署
 
@@ -110,7 +110,7 @@ uv run --locked python -m testing_agent.cli.storage repair-names --apply
 
 ## UI 源码包（已删除）
 
-2026-11-09 起，UI 生成运行只使用仓库画像成功版本冻结的前端仓库和 commit，不再上传或接受 ZIP。`ui_source_archive` 用途、`PUT /v1/ui-case-generate-tasks/{taskId}/source-archive`、`GET /internal/ai-worker/tasks/{taskId}/source-archive`、`ai_generate_task_source_archives` 表及 S3 中的历史源码包对象均已删除；控制面、Worker 和 Studio 不再保留归档只读兼容路径。
+2026-11-09 起，UI 生成不再上传或接受 ZIP。[UI 录制生成](ui-recorded-generation.md)可选绑定源码。`ui_source_archive` 用途、`PUT /v1/ui-case-generate-tasks/{taskId}/source-archive`、`GET /internal/ai-worker/tasks/{taskId}/source-archive`、`ai_generate_task_source_archives` 表及 S3 中的历史源码包对象均已删除；控制面、Worker 和 Studio 不再保留归档只读兼容路径。
 
 清理按任务事务删除 ZIP 来源的生成记录和源码包对象，保留正式 `ui_test_suites` / `ui_test_cases` 和 `ai_generate_tasks` 的 UI 任务壳；`effective_import_id` 允许悬空并按现有正式资产规则展示。执行前已保留数据库备份和对象存储清单；回滚只能依赖该备份恢复。历史 ZIP 的校验与下载细节不再是当前契约。
 

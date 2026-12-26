@@ -2,7 +2,7 @@
 
 - 状态：现行
 - 负责人：control-plane maintainers
-- 最近复核：2026-12-25
+- 最近复核：2026-12-26
 - 复核周期：每季度
 - 适用范围：`docs/control-plane/adr/`
 - 变更/废弃：按[规范变更检查清单](../agents/domain.md#规范变更检查清单)执行。
@@ -80,3 +80,4 @@
 - [0081 按功能测试目标生成只读计划](adr/0081-agent-goal-plan.md)
 - [0093 功能测试生成全链路 v2.0：结构化测试点内嵌断言与去重编排](adr/0093-functional-pipeline-v2-assertions.md)
 - [0095 完整功能用例选择性分批导入](adr/0095-functional-selective-batch-import.md)
+- [0096 单阶段 Browser-Use UI 录制生成](adr/0096-single-stage-browser-use-ui-recording.md)
