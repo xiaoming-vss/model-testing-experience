@@ -133,14 +133,15 @@ class RuntimeConfigTests(unittest.TestCase):
             "--set",
             "config.agent.backend=pi",
             "--set",
-            "config.ui_generation.browser_exploration_seconds=120,config.ui_generation.browser_max_states=8",
+            "config.ui_generation.browser_exploration_seconds=120,config.ui_generation.browser_use_vision=false,config.ui_generation.browser_use_max_steps=40",
             "--set",
             "config.ui_generation.browser_ignore_https_errors=true,config.ui_generation.browser_executable_path=/bin/browser",
         )
         self.assertEqual(config["agent"]["pi"]["thinking_level"], "max")
         ui = config["ui_generation"]
         self.assertEqual(ui["browser_exploration_seconds"], 120)
-        self.assertEqual(ui["browser_max_states"], 8)
+        self.assertIs(ui["browser_use_vision"], False)
+        self.assertEqual(ui["browser_use_max_steps"], 40)
         self.assertIs(ui["browser_ignore_https_errors"], True)
         self.assertEqual(ui["browser_executable_path"], "/bin/browser")
 
