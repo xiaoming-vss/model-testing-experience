@@ -1,7 +1,6 @@
 """Validate one editable generation-chain artifact before saving or approving it."""
 
 import json
-from types import SimpleNamespace
 from typing import Any
 
 from testing_agent.core.errors import ErrBadRequest, dynamic_error
@@ -296,11 +295,7 @@ async def validate_generation_artifact(
         return json.dumps(value, ensure_ascii=False), "json"
     if kind == "ui":
         source, _ = _frozen_inputs(source_snapshot)
-        run = SimpleNamespace(snapshot_json=source)
-        value = validate_ui_output(run, stage, content)
-        if stage == "ui_yaml":
-            return str(value), "yaml"
-        return json.dumps(value, ensure_ascii=False), "json"
+        return validate_ui_output(source, stage, content), "yaml"
     if (kind, stage) == ("api", "api_design"):
         value = strict_json_object(content)
         source, config = _frozen_inputs(source_snapshot)

@@ -9,7 +9,6 @@ from testing_agent.modules.generation.handlers.generation_candidate_workflow imp
     get_current_stage,
     get_functional_review_draft,
     import_current_stage,
-    import_ui_surface_elements,
     initialize_candidate_chain,
     preview_candidate_adoption,
     preview_current_import,
@@ -21,7 +20,6 @@ from testing_agent.modules.generation.handlers.generation_candidate_workflow imp
     stream_recorded_ui_live,
 )
 from testing_agent.modules.generation.handlers.generation_candidates import (
-    check_ui_candidate_source,
     derive_generation_candidate,
     dispose_generation_candidate,
     edit_generation_candidate,
@@ -33,7 +31,6 @@ from testing_agent.modules.generation.handlers.generation_candidates import (
     run_current_candidate_relations,
 )
 from testing_agent.modules.generation.handlers.generation_chain import (
-    check_ui_generation_source,
     get_generation_chain_view,
     get_generation_chains,
     get_ui_generation_source_options,
@@ -108,7 +105,6 @@ from testing_agent.schemas.generation_candidates import (
 from testing_agent.schemas.generation_chain import (
     GenerationChainOverview,
     GenerationChainView,
-    UiGenerationSourceCheck,
     UiGenerationSourceOptions,
 )
 from testing_agent.schemas.requirement import (
@@ -118,7 +114,6 @@ from testing_agent.schemas.requirement import (
     RequirementResponse,
 )
 from testing_agent.schemas.requirement_design import RequirementDesignResponse
-from testing_agent.schemas.ui_element import UiSurfaceElementImportResult
 
 router = APIRouter()
 
@@ -203,14 +198,6 @@ router.get(
     "/requirements/{requirement_id}/generation/ui/source-options",
     response_model=ApiResponse[UiGenerationSourceOptions],
 )(get_ui_generation_source_options)
-router.post(
-    "/requirements/{requirement_id}/generation/ui/source-check",
-    response_model=ApiResponse[UiGenerationSourceCheck],
-)(check_ui_generation_source)
-router.post(
-    "/requirements/{requirement_id}/generation/ui/stages/ui_surface/current/element-library-import",
-    response_model=ApiResponse[UiSurfaceElementImportResult],
-)(import_ui_surface_elements)
 router.get(
     "/requirements/{requirement_id}/generation/{kind}",
     response_model=ApiResponse[GenerationChainView],
@@ -323,10 +310,6 @@ router.get(
     "/requirements/{requirement_id}/generation/{kind}/stages/{stage}/candidates/{candidate_id}",
     response_model=ApiResponse[CandidateDetailView],
 )(get_generation_candidate)
-router.post(
-    "/requirements/{requirement_id}/generation/ui/stages/{stage}/candidates/{candidate_id}/source-check",
-    response_model=ApiResponse[UiGenerationSourceCheck],
-)(check_ui_candidate_source)
 router.get(
     "/requirements/{requirement_id}/generation/function/relations/current",
     response_model=ApiResponse[CandidateRelationsView],

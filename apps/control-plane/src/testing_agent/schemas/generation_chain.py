@@ -68,21 +68,6 @@ class UiGenerationSourceOptions(ChainModel):
     default_repository_id: str = ""
 
 
-class UiGenerationSourceCheckRequest(ChainModel):
-    profile_candidate_id: str = Field(min_length=1, max_length=64)
-    repository_id: str = Field(min_length=1, max_length=64)
-    pinned_commit: str = Field(min_length=1, max_length=128)
-    gitlab_connection_id: str = Field(default="", max_length=64)
-
-
-class UiGenerationSourceCheck(ChainModel):
-    repository_id: str
-    branch: str
-    pinned_commit: str
-    current_commit: str
-    changed: bool
-
-
 class ChainStageView(ChainModel):
     interface_count: int | None = Field(default=None, exclude_if=lambda value: value is None)
     stage: str

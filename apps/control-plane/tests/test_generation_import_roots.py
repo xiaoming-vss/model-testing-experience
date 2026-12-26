@@ -152,7 +152,7 @@ async def test_ui_import_reads_selected_cases_and_pin_from_current_storage(datab
     sync.add(FunctionTestCase(case_id="other", suite_id="suite", title="unselected"))
     sync.commit()
     options = dict(
-        requirement_id="req", kind="ui", stage="ui_yaml", expected_current_token="ui-current-2"
+        requirement_id="req", kind="ui", stage="ui_yaml", expected_current_token="ui-current-0"
     )
     first = await lock_import_roots(AsyncSessionAdapter(sync), **options)
     sync.query(FunctionTestCase).filter_by(case_id="other").one().title = "changed other"

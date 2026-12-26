@@ -51,6 +51,13 @@ class RepositoryProfileCurrent:
         self.session = chain.tasks.session
         self.scope = GenerationApplicationScope(chain, action="read")
 
+    async def ui_source_options(self, requirement_id: str, actor_id: str) -> dict[str, Any]:
+        """List safe frontend pins for an optional recording source."""
+        if self.chain.ui_sources is None:
+            raise dynamic_error(ErrBadRequest, "UI 仓库源码解析未配置")
+        current = await self.read(requirement_id=requirement_id, actor_id=actor_id)
+        return self.chain.ui_sources.current_options(current)
+
     async def read(self, *, requirement_id: str, actor_id: str) -> CurrentProfileSource | None:
         """Return a verified profile source; never expose its internal bindings to the browser."""
         try:

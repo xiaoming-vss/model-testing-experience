@@ -356,7 +356,7 @@ async def test_ai_read_authorization_rejection_does_not_retire_task(db):
 
 async def test_ui_generation_credentials_and_document_bind_to_the_ai_lease(db):
     stage, storage = setup_stage(db)
-    stage.stage = "ui_surface"
+    stage.stage = "ui_yaml"
     task = db.scalar(select(AiGenerateTask).where(AiGenerateTask.task_id == stage.task_id))
     task.task_type = "ui_case_generate"
     requirement = db.scalar(select(Requirement))
@@ -383,7 +383,8 @@ async def test_ui_generation_credentials_and_document_bind_to_the_ai_lease(db):
             "llmConnectionId": "llm",
             "config": {},
             "source": {
-                "uiSurfaceMaterial": True,
+                "uiWorkflowVersion": "ui_recorded/1.0",
+                "hasLoginNote": True,
                 "documentFileId": "document",
                 "documentHash": "hash",
                 "bindings": [

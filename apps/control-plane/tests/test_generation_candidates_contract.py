@@ -67,7 +67,7 @@ def test_frozen_selection_keeps_how_this_run_selected_the_same_snapshot() -> Non
 
 
 def test_requirement_review_remains_independent_and_all_stages_are_defined() -> None:
-    assert sum(len(stages) for stages in STAGE_DEFINITIONS.values()) == 17
+    assert sum(len(stages) for stages in STAGE_DEFINITIONS.values()) == 15
     assert upstream_stages("requirement_analysis", "extracting_text") == ()
     assert upstream_stages("requirement_analysis", HISTORICAL_REQUIREMENT_STAGE) == (
         "extracting_text",
@@ -80,7 +80,10 @@ def test_requirement_review_remains_independent_and_all_stages_are_defined() -> 
     assert is_final_stage("requirement_analysis", HISTORICAL_TEST_STAGE)
     assert upstream_stages("function", "detailed_cases") == ("requirement_analysis", "case_names")
     assert upstream_stages("api", "generate") == ("interface_extract", "api_design")
-    assert upstream_stages("ui", "ui_yaml") == ("ui_surface", "ui_design")
+    assert stage_names("ui") == ("ui_yaml",)
+    assert upstream_stages("ui", "ui_yaml") == ()
+    assert is_final_stage("ui", "ui_yaml")
+    assert STAGE_DEFINITIONS["ui"]["ui_yaml"].label == "UI 录制生成"
 
 
 def test_performance_generation_stage_dependencies() -> None:

@@ -12,7 +12,6 @@ RootKind = Literal[
     "requirement_document",
     "api_interfaces",
     "api_match_confirmation",
-    "ui_repository_cases",
     "ui_recorded_cases",
     "api_interface_config_scope",
 ]
@@ -136,11 +135,10 @@ def fingerprint_root_input(kind: RootKind, source: dict[str, Any]) -> RootSnapsh
         }
         if context.get("scopeDigest") not in (None, _hash(payload)):
             raise IncompleteRootInput("confirmed API scope digest differs")
-    elif kind in {"ui_repository_cases", "ui_recorded_cases"}:
+    elif kind == "ui_recorded_cases":
         resource_id = _text(source.get("taskId"))
         repository = source.get("sourceRepository")
-        browser_only = kind == "ui_recorded_cases" and repository is None
-        material = source.get("uiSurfaceMaterial")
+        browser_only = repository is None
         cases = source.get("functionalCases", [])
         batch = _text(source.get("uiSourceBatchId")) or None
         if (
@@ -148,15 +146,8 @@ def fingerprint_root_input(kind: RootKind, source: dict[str, Any]) -> RootSnapsh
             or not _text(source.get("requirementId"))
             or (not browser_only and not isinstance(repository, dict))
             or not isinstance(cases, list)
-            or (
-                not cases
-                and not (
-                    isinstance(material, dict)
-                    and material.get("candidateId")
-                    and material.get("contentToken")
-                    and isinstance(material.get("content"), dict)
-                )
-            )
+            or not cases
+            or source.get("uiWorkflowVersion") != "ui_recorded/1.0"
             or not batch
             or not browser_only
             and any(
@@ -178,19 +169,13 @@ def fingerprint_root_input(kind: RootKind, source: dict[str, Any]) -> RootSnapsh
             },
             "functionalCases": cases,
         }
-        if kind == "ui_recorded_cases":
-            if (
-                not cases
-                or not _text(source.get("environmentId"))
-                or source.get("writeMode") not in ("read_only", "allow_write")
-            ):
-                raise IncompleteRootInput(
-                    "UI recording requires active cases and a test environment"
-                )
-            payload["environmentId"] = source["environmentId"]
-            payload["writeMode"] = source["writeMode"]
-        if material:
-            payload["uiSurfaceMaterial"] = material
+        if not _text(source.get("environmentId")) or source.get("writeMode") not in (
+            "read_only",
+            "allow_write",
+        ):
+            raise IncompleteRootInput("UI recording requires active cases and a test environment")
+        payload["environmentId"] = source["environmentId"]
+        payload["writeMode"] = source["writeMode"]
     else:
         raise IncompleteRootInput("unsupported root input")
     content_hash = _hash(payload)

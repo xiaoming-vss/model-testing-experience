@@ -102,6 +102,14 @@ async def authorize_stage_worker(
         "running",
     }:
         raise ErrWorkerAttemptGone() if read_only and allow_attempt_gone else ErrForbidden()
+    if task.task_type == "ui_case_generate":
+        source = (attempt.input_snapshot_json or {}).get("source") or {}
+        if (
+            stage.stage != "ui_yaml"
+            or not isinstance(source, dict)
+            or source.get("uiWorkflowVersion") != "ui_recorded/1.0"
+        ):
+            raise ErrForbidden()
     try:
         actor = await authorize_worker_actor(session, task, attempt)
     except AppError as exc:
@@ -133,7 +141,7 @@ async def authorize_worker_actor(
         task.project_id,
         action="execute"
         if task.task_type in {"test_order_case_visualization", MATCH_TYPE, "perf_case_generate"}
-        or source.get("uiWorkflowVersion") == "ui_recorded/1.0"
+        or task.task_type == "ui_case_generate"
         or source.get("apiMatchContext")
         or (task.task_type == "api_case_generate" and CONFIG_REF in source)
         else "read",

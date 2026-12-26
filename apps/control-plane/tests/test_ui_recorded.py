@@ -179,6 +179,18 @@ def launch(w, body):
     return snapshot.json()["run"]
 
 
+def test_generic_ui_dispatch_is_rejected(workflow):
+    body = prepare(workflow)
+    response = workflow.api.post(
+        workflow.ui_base + "/stages/ui_yaml/candidate-run",
+        headers=workflow.headers,
+        json={"connectionId": body["connectionId"], "requestId": body["requestId"]},
+    )
+    assert response.status_code == 400, response.text
+    # The rejected request must not reserve the worker identity.
+    launch(workflow, body)
+
+
 def test_recorded_dispatch_validation_and_replay(workflow):
     w = workflow
     body = prepare(w)
@@ -386,7 +398,7 @@ def test_recorded_repository_pin(workflow, monkeypatch):
     snapshot = attempt_snapshot(w, response.json()["data"])
     assert snapshot["source"]["sourceRepository"]["commit"]
     assert snapshot["source"]["writeMode"] == "allow_write"
-    assert "uiSurfaceMaterial" not in snapshot["source"]
+    assert snapshot["source"]["uiWorkflowVersion"] == "ui_recorded/1.0"
 
 
 def finish(w, rows, *, published=()):
@@ -628,7 +640,7 @@ def test_recorded_import_filters_ineligible_rows_and_uses_recorded_bindings():
     ]
     recorded = {"cases": cases, "sourceRepository": {"softwareRepositoryId": "repo"}}
     source = SimpleNamespace(
-        source_snapshot={"config": {"uiRecordedCases": recorded, "uiDesign": "not JSON"}},
+        source_snapshot={"config": {"uiRecordedCases": recorded}},
         content=json.dumps([{"name": c["name"], "stepsJson": STEPS} for c in cases]),
     )
     items = frozen_ui_items(source, None)

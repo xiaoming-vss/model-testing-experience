@@ -134,6 +134,9 @@ def test_ui_selected_case_moved_during_lock_is_not_mistaken_for_old_source(mysql
     frozen_source = {
         "taskId": task["task_id"],
         "requirementId": requirement["requirement_id"],
+        "environmentId": "env",
+        "writeMode": "read_only",
+        "uiWorkflowVersion": "ui_recorded/1.0",
         "uiSourceBatchId": "batch",
         "sourceRepository": {
             "repositoryId": "repo",

@@ -76,16 +76,14 @@ class CandidateRevisionApplication:
                 "request": request.model_dump(mode="json", by_alias=True, exclude={"request_id"}),
             },
         )
-        if stage == "interface_config":
+        if kind == "ui" or stage == "interface_config":
             raise ErrBadRequest()
         try:
             self.chain.validate_stage(kind, stage)
             if request.perf_review_only and (kind != "perf" or request.attachment_file_ids):
                 raise ErrBadRequest()
-            if kind not in {"ui", "perf"} and request.gitlab_connection_id:
+            if kind != "perf" and request.gitlab_connection_id:
                 raise ErrBadRequest()
-            if kind == "ui" and request.attachment_file_ids:
-                raise dynamic_error(ErrBadRequest, "UI 阶段暂不支持附加优化图片，请移除后重试")
             parent_scope = await self.scope.authorize(requirement_id, actor_id)
             await require_personal_connection(
                 self.session, actor_id, "llm", request.connection_id, parent_scope.project_id
@@ -144,28 +142,16 @@ class CandidateRevisionApplication:
                 )
                 await self.session.rollback()
             rebound = []
-            if kind == "ui" or (
-                kind == "perf" and isinstance(frozen_source, dict) and frozen_source.get("bindings")
-            ):
-                if self.chain.ui_sources is None or not isinstance(frozen_source, dict):
+            if kind == "perf" and isinstance(frozen_source, dict) and frozen_source.get("bindings"):
+                if self.chain.ui_sources is None:
                     raise SourceClosureError("source_unknown")
                 bindings = frozen_source.get("bindings")
-                if (
-                    not isinstance(bindings, list)
-                    or not bindings
-                    or (kind == "ui" and len(bindings) != 1)
-                ):
+                if not isinstance(bindings, list):
                     raise SourceClosureError("source_unknown")
                 for binding in bindings:
                     if not isinstance(binding, dict):
                         raise SourceClosureError("source_unknown")
-                    repository = (
-                        frozen_source.get("sourceRepository")
-                        if kind == "ui"
-                        else {**binding, "commit": binding.get("headCommit")}
-                    )
-                    if not isinstance(repository, dict):
-                        raise SourceClosureError("source_unknown")
+                    repository = {**binding, "commit": binding.get("headCommit")}
                     rebound.append(
                         await self.chain.ui_sources.rebind_frozen(
                             repository=repository,
@@ -254,10 +240,9 @@ class CandidateRevisionApplication:
             ):
                 raise SourceClosureError("concurrent_change")
             for binding in sorted(rebound, key=lambda item: item.get("bindingId", "")):
-                await self._verify_ui_access(
+                await self._verify_repository_access(
                     parent_scope.project_id,
                     actor_id,
-                    frozen_source if kind == "ui" else {"sourceRepository": binding},
                     binding,
                 )
             attachments: tuple[dict[str, str], ...] = ()
@@ -342,12 +327,11 @@ class CandidateRevisionApplication:
         )
         return CandidateRunReceipt(str(request.request_id), attempt.id, True)
 
-    async def _verify_ui_access(
-        self, project_id: str, actor_id: str, source: Any, binding: dict[str, Any]
+    async def _verify_repository_access(
+        self, project_id: str, actor_id: str, binding: dict[str, Any]
     ) -> None:
-        if self.chain.ui_sources is None or not isinstance(source, dict):
+        if self.chain.ui_sources is None:
             raise SourceClosureError("source_unknown")
-        repository = source.get("sourceRepository")
         repository_id = str(binding.get("softwareRepositoryId") or binding.get("bindingId") or "")
         row = await self.session.scalar(
             select(SoftwareRepository)
@@ -362,8 +346,7 @@ class CandidateRevisionApplication:
         )
         if (
             access.connection_id != binding["connectionId"]
-            or not isinstance(repository, dict)
             or access.base_url.rstrip("/").lower()
-            != str(repository.get("instanceUrl") or "").rstrip("/").lower()
+            != str(binding.get("instanceUrl") or "").rstrip("/").lower()
         ):
             raise SourceClosureError("concurrent_change")

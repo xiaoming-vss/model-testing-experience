@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Annotated, Any, Literal
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, model_validator
@@ -50,41 +49,6 @@ class SourceSelection(CandidateContract):
         return self
 
 
-class UiSurfaceBrowserInput(CandidateContract):
-    """测试环境与登录说明；账号、密码和额外验证信息写在同一段自由文本里。"""
-
-    url: SecretStr = Field(min_length=1, max_length=2048)
-    login_note: SecretStr = Field(min_length=1, max_length=1000)
-
-    @model_validator(mode="after")
-    def validate_inputs(self):
-        raw = self.url.get_secret_value()
-        try:
-            url = urlsplit(raw)
-            port = url.port
-        except ValueError:
-            raise ValueError("测试环境 URL 不合法") from None
-        if (
-            url.scheme not in {"http", "https"}
-            or not url.hostname
-            or url.username is not None
-            or url.password is not None
-            or port == 0
-            or "\\" in raw
-            or any(c.isspace() or ord(c) < 32 for c in raw)
-        ):
-            raise ValueError("请填写不含凭据的 HTTP 或 HTTPS 测试环境 URL")
-        if not self.login_note.get_secret_value().strip():
-            raise ValueError("请填写登录说明")
-        return self
-
-    def secret_payload(self) -> dict[str, str]:
-        return {
-            "url": self.url.get_secret_value(),
-            "loginNote": self.login_note.get_secret_value(),
-        }
-
-
 class ContinuationRetry(CandidateContract):
     expected_attempt_id: Identifier | None
 
@@ -109,14 +73,9 @@ class CandidateRunRequest(CandidateContract):
     source_selections: list[SourceSelection] = Field(default_factory=list)
     required_current_source: SourceSelection | None = None
     continuation_retry: ContinuationRetry | None = None
-    refresh_inputs: bool = False
-    function_case_ids: list[Identifier] | None = None
-    ui_surface_browser: UiSurfaceBrowserInput | None = None
     instruction: str | None = None
     config_json: Any | None = None
-    source_repository_id: Identifier | None = None
     source_profile_candidate_id: Identifier | None = None
-    source_commit_mode: Literal["profile", "latest"] = "profile"
     gitlab_connection_id: str = Field(default="", max_length=64)
 
     @model_validator(mode="after")
@@ -336,11 +295,6 @@ class CandidateEditRequest(CandidateContract):
     expected_candidate_token: Identifier
     expected_attempt_id: Identifier
     content: str = Field(min_length=1)
-
-
-class CandidateUiSourceCheckRequest(CandidateContract):
-    expected_candidate_token: Identifier
-    gitlab_connection_id: str = Field(default="", max_length=64)
 
 
 class CandidateRelationsRunRequest(CandidateContract):
