@@ -196,12 +196,3 @@
   overflow: auto;
   padding-bottom: 4px;
 }
-
-.scope :global(.ui-source-repo-title .ant-tag),
-.scope :global(.ui-source-repo-all .ant-tag) {
-  margin-inline-end: 0;
-}
-
-@media (max-width: 640px) {
-  .scope :global(.gc-ui-input-steps .ant-steps-item-title) { font-size: 12px; }
-}

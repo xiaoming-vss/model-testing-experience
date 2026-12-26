@@ -20,8 +20,7 @@
     "src/shared/styles/scrollbars.css",
     "src/shared/styles/surface-tokens.css",
     "src/shared/styles/tab-motion.css",
-    "src/shared/styles/tailwind.css",
-    "src/shared/styles/ui-stage-visual-tokens.css"
+    "src/shared/styles/tailwind.css"
   ],
   "crossFeatureCssImports": [],
   "orphanCss": [],
@@ -76,10 +75,10 @@
       "layoutDeclarations": 22
     },
     "src/features/ai-testing/styles/ai-task-detail.module.css": {
-      "rules": 35,
-      "declarations": 127,
-      "selectors": 36,
-      "layoutDeclarations": 37
+      "rules": 33,
+      "declarations": 125,
+      "selectors": 33,
+      "layoutDeclarations": 36
     },
     "src/features/ai-testing/styles/api-config.module.css": {
       "rules": 5,
@@ -100,10 +99,10 @@
       "layoutDeclarations": 16
     },
     "src/features/ai-testing/styles/candidate-workspace.module.css": {
-      "rules": 78,
-      "declarations": 321,
-      "selectors": 81,
-      "layoutDeclarations": 153
+      "rules": 73,
+      "declarations": 306,
+      "selectors": 76,
+      "layoutDeclarations": 138
     },
     "src/features/ai-testing/styles/generated-cases.module.css": {
       "rules": 29,
@@ -146,12 +145,6 @@
       "declarations": 106,
       "selectors": 29,
       "layoutDeclarations": 52
-    },
-    "src/features/ai-testing/styles/ui-stage-visual.module.css": {
-      "rules": 93,
-      "declarations": 140,
-      "selectors": 117,
-      "layoutDeclarations": 0
     },
     "src/features/api-automation/styles/api-detail-rules.module.css": {
       "rules": 6,
@@ -222,7 +215,7 @@
     "src/index.css": {
       "rules": 8,
       "declarations": 24,
-      "selectors": 20,
+      "selectors": 19,
       "layoutDeclarations": 4
     },
     "src/shared/components/RichTextEditor/rich-text-editor.css": {
@@ -337,12 +330,6 @@
       "rules": 0,
       "declarations": 0,
       "selectors": 0,
-      "layoutDeclarations": 0
-    },
-    "src/shared/styles/ui-stage-visual-tokens.css": {
-      "rules": 1,
-      "declarations": 88,
-      "selectors": 1,
       "layoutDeclarations": 0
     },
     "src/domain/llm/styles/connection.module.css": {

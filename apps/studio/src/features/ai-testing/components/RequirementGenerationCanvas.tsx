@@ -37,7 +37,7 @@ type CanvasProps = {
 }
 
 const nodeTypes = { chainGroup: ChainGroup, stage: StageCard, special: SpecialCard, profile: ProfileCard, relations: RelationsCard }
-type EdgeRoute = { route?: CanvasEdgeRoute; optional?: boolean }
+type EdgeRoute = { route?: CanvasEdgeRoute; optional?: string }
 type GenerationFlowEdge = Edge<EdgeRoute & { running: boolean }, 'generationFlow'>
 // 320 单位/秒，每秒一束；12 段透明度渐变组成 87 单位的拖尾，沿实际曲线行进。
 const beamSegments = Array.from({ length: 12 }, (_, index) => ({
@@ -76,8 +76,8 @@ function FlowEdge(props: EdgeProps<GenerationFlowEdge>) {
     })
   }, [beamActive, path, props.target])
   return <>
-    {props.data?.optional ? <title>可选输入 · 历史用例核验结果</title> : null}
-    <BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={props.style} className="gc-flow-edge-track" />
+    {props.data?.optional ? <title>可选输入 · {props.data.optional}</title> : null}
+    <BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={props.data?.optional ? { ...props.style, strokeDasharray: '6 4', opacity: 0.8 } : props.style} className="gc-flow-edge-track" />
     {props.data?.optional ? null : beamActive ? <g className="gc-flow-edge-output" aria-hidden="true">
       <path ref={element => { haloRef.current = element }} d={path} className="gc-flow-beam gc-flow-beam-halo" style={{ strokeDashoffset: beamHaloOffset }} />
       {beamSegments.map((segment, index) => <path key={index} ref={element => { beamRefs.current[index] = element }} d={path} className="gc-flow-beam" style={{ opacity: segment.opacity, strokeDashoffset: segment.base }} />)}
@@ -176,7 +176,7 @@ function buildCanvas({ chains, selected, special, profileHubTab, apiMatchChip, p
       edges.push({
         id: 'verification-to-detailed-cases', source: id, target: 'function:detailed_cases',
         targetHandle: historyInputHandle, ariaLabel: '历史用例核验到完整用例的可选输入',
-        data: { route: 'history-input', optional: true }, style: { strokeDasharray: '6 4', opacity: 0.8 },
+        data: { route: 'history-input', optional: '历史用例核验结果' },
       })
     }
   }
@@ -208,7 +208,7 @@ function buildCanvas({ chains, selected, special, profileHubTab, apiMatchChip, p
       // API 走右侧轻拱弧，UI 与性能从底部内外嵌套分流，避开代码风险与 UI 分组边框。
       if (profileNode) {
         const { handle, route } = downstreamRoutes[kind]
-        edges.push({ id: `profile-to-${kind}`, source: 'profile', sourceHandle: handle, target, data: { route } })
+        edges.push({ id: `profile-to-${kind}`, source: 'profile', sourceHandle: handle, target, data: { route, optional: kind === 'ui' ? '前端仓库源码' : undefined } })
         continue
       }
       edges.push({ id: `analysis-to-${kind}`, source: materialNodeId, target })

@@ -10,7 +10,6 @@ import { api } from '@/services/api'
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { notify } from '@/shared/utils/toast'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
-import { generationChainApi } from '../api/generationChain.api'
 import type { CandidateChainKind, CandidateDetail, CandidateSummary, CurrentStage } from '../api/generationCandidates.contract'
 import type { GenerationChainStage } from '../api/generationChain.api'
 import { CandidateStageWorkspace } from './CandidateStageWorkspace'
@@ -24,11 +23,6 @@ vi.mock('@/domain/projects/hooks/useProjectRequirementOptions', () => {
     useProjectRequirementOptions: () => ({ requirementNameMap: none, requirementSprintMap: none, sprintNameMap: none }),
   }
 })
-let authorization = 'gitlab'
-vi.mock('./UiGenerationInputsModal', () => ({
-  UiGenerationInputsModal: ({ onSubmit }: { onSubmit: (inputs: unknown) => Promise<unknown> }) =>
-    <button onClick={() => void onSubmit({ connectionId: 'llm', instruction: '盘点', gitlabConnectionId: authorization, browserRevision: 'same-browser', functionCaseIds: ['fc-1'], uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile' }).catch(() => undefined)}>确认 UI 输入</button>,
-}))
 vi.mock('./RevisionSidePanel', () => ({
   RevisionSidePanel: ({ value, onChange, onAddAttachment, onSubmit, onCancel }: { value: string; onChange: (value: string) => void; onAddAttachment?: (item: { fileId: string; name: string }) => void; onSubmit: (result: { connectionId: string }) => void; onCancel: () => void }) =>
     <div>{parseQuestionRevisionDraft(value) ? <textarea aria-label="补充答复" value={parseQuestionRevisionDraft(value)!.answers[0]} onChange={event => { const draft = parseQuestionRevisionDraft(value)!; onChange(updateQuestionRevisionDraft({ ...draft, answers: [event.target.value, ...draft.answers.slice(1)] })) }} /> : <textarea aria-label="优化指令" value={value} onChange={event => onChange(event.target.value)} />}{onAddAttachment ? <button onClick={() => onAddAttachment({ fileId: 'image', name: 'image.png' })}>添加图片</button> : null}<button onClick={onCancel}>取消优化</button><button onClick={() => onSubmit({ connectionId: 'llm' })}>提交优化</button></div>,
@@ -42,14 +36,10 @@ vi.mock('@/shared/utils/toast', () => ({
 }))
 vi.mock('../api/generationCandidates.api', () => ({
   generationCandidatesApi: {
-    current: vi.fn(), list: vi.fn(), detail: vi.fn(), run: vi.fn(), revise: vi.fn(), checkUiSource: vi.fn(), checkAdoption: vi.fn(), adopt: vi.fn(),
+    current: vi.fn(), list: vi.fn(), detail: vi.fn(), run: vi.fn(), revise: vi.fn(), checkAdoption: vi.fn(), adopt: vi.fn(),
     edit: vi.fn(), derive: vi.fn(), dispose: vi.fn(), previewImport: vi.fn(), importCurrent: vi.fn(),
   },
 }))
-vi.mock('../api/generationChain.api', () => ({
-  generationChainApi: { uiSurfaceElementImport: vi.fn() },
-}))
-
 let workspaceInspector: HTMLDivElement
 let workspaceInspectorRoot: HTMLDivElement
 
@@ -75,7 +65,7 @@ const candidate: CandidateSummary = { candidateId: 'candidate-b', snapshotId: 's
 const STAGE_NAMES: Record<string, string> = {
   requirement_review: '需求评审', extracting_text: '材料整理', historical_requirement_relations: '历史需求关联', historical_test_case_verification: '历史用例核验',
   requirement_analysis: '测试范围风险分析', case_names: '测试点', detailed_cases: '完整用例', interface_extract: '接口配置提取', api_design: '接口用例设计',
-  generate: 'API 用例生成', ui_surface: 'UI 元素盘点', ui_design: 'UI 用例设计', ui_yaml: '用例 YAML',
+  generate: 'API 用例生成', ui_yaml: 'UI 录制生成',
 }
 function createClient() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -234,9 +224,6 @@ it.each([
   ['api', 'interface_extract', '接口配置提取', JSON.stringify({ login: { method: 'POST', path: '/v1/login', headers: { 'Content-Type': 'application/json' }, json: { name: 'string' }, response: { code: 'integer' } } }), '/v1/login'],
   ['api', 'api_design', '接口用例设计', JSON.stringify({ schemaVersion: 'api_test_design/1.0', interfaces: { get_task: { method: 'GET', path: '/tasks', cases: [{ id: 'c1', title: '查询任务', category: 'positive', priority: 'P0', intent: '查询任务', basis: { kind: 'positive', section: '', field: '', constraint: '' }, patch: {}, expected: { statusClass: '2xx', assertions: [] } }], uncovered: [] } } }), '查询任务'],
   ['api', 'generate', 'API 用例生成', '- name: 查询任务\n  method: GET\n  path: /api/tasks\n', '查询任务'],
-  ['ui', 'ui_surface', 'UI 元素盘点', JSON.stringify({ schemaVersion: 'ui_test_surface/1.0', pages: [{ pageId: 'page', title: '数据检索', route: '/search' }], controls: [], unknowns: [], interactions: [] }), '数据检索'],
-  ['ui', 'ui_design', 'UI 用例设计', JSON.stringify({ schemaVersion: 'ui_test_scenarios/2.0', cases: [{ caseId: 'case-1', name: '验证搜索', goal: '搜索', coverage: 'full', sourceTitle: '验证搜索', preconditions: [], limitations: [], steps: [] }], capabilities: { assertions: [], operations: [] } }), '验证搜索'],
-  ['ui', 'ui_yaml', '用例 YAML', '- name: 验证搜索\n  enabled: true\n  stepsJson:\n    - orderNo: 1\n      stepName: 打开页面\n      keyword: open\n', '验证搜索'],
 ] as const)('renders %s stage %s in the candidate workspace', async (kind, stageName, label, body, expected) => {
   const visualStage: GenerationChainStage = { ...stage, stage: stageName, label, upstreamStages: [] }
   const format = body.trimStart().startsWith('{') || body.trimStart().startsWith('[') ? 'json' : 'yaml'
@@ -805,51 +792,6 @@ it('blocks normal generation without an adopted upstream but allows a candidate 
   ))
 })
 
-it('UI 首阶段把当前画像、仓库、测试环境和个人授权作为候选输入', async () => {
-  const uiStage: GenerationChainStage = { ...stage, stage: 'ui_surface', label: 'UI 元素盘点' }
-  vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, stage: 'ui_surface' })
-  vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
-  authorization = 'gitlab'
-  vi.mocked(generationCandidatesApi.run)
-    .mockRejectedValueOnce(new Error('timeout'))
-    .mockRejectedValueOnce(new Error('timeout'))
-    .mockResolvedValue({ requestId: 'request', attemptId: 'attempt', replayed: false })
-  const client = createClient()
-  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="ui" stage={uiStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} /></QueryClientProvider></MemoryRouter>)
-  await waitFor(() => expect(screen.getByRole('button', { name: '生成新版本' })).toBeEnabled())
-  fireEvent.click(screen.getByRole('button', { name: '生成新版本' }))
-  fireEvent.click(screen.getByRole('button', { name: '确认 UI 输入' }))
-  await waitFor(() => expect(generationCandidatesApi.run).toHaveBeenCalledWith('req', 'ui', 'ui_surface', expect.objectContaining({
-    functionCaseIds: ['fc-1'], sourceProfileCandidateId: 'profile-a', sourceRepositoryId: 'repo-a', sourceCommitMode: 'profile', uiSurfaceBrowser: { url: 'https://test.example.test', loginNote: '账号 test，密码 fixture' }, gitlabConnectionId: 'gitlab',
-  })))
-  const calls = vi.mocked(generationCandidatesApi.run).mock.calls
-  for (const connection of ['gitlab', 'another-gitlab']) {
-    authorization = connection
-    const count = calls.length
-    fireEvent.click(screen.getByRole('button', { name: '确认 UI 输入' }))
-    await waitFor(() => expect(calls).toHaveLength(count + 1))
-  }
-  expect(calls[0][3].requestId).toBeTruthy()
-  expect(calls[1][3].requestId).toBe(calls[0][3].requestId)
-  expect(calls[2][3].requestId).not.toBe(calls[0][3].requestId)
-})
-
-it('检查候选冻结 commit，不改变候选来源', async () => {
-  const uiStage: GenerationChainStage = { ...stage, stage: 'ui_surface', label: 'UI 元素盘点' }
-  vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, stage: 'ui_surface' })
-  vi.mocked(generationCandidatesApi.list).mockResolvedValue({ items: [candidate], total: 1, page: 1, pageSize: 20 })
-  vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, content: 'candidate body', format: 'text', sourceInputs: {
-    sourceKind: 'repository', repository: { repositoryId: 'repo-a', pathWithNamespace: 'team/ui', branch: 'main', commit: 'fixed', commitMode: 'profile', profileCandidateId: '', resolvedAt: '' }, cases: [], sourceBatchId: 'batch-a',
-  } })
-  vi.mocked(generationCandidatesApi.checkUiSource).mockResolvedValue({ pinnedCommit: 'fixed', currentCommit: 'new', branch: 'main', changed: true })
-  const client = createClient()
-  render(<MemoryRouter><QueryClientProvider client={client}><CandidateStageWorkspace requirementId="req" projectId="project" kind="ui" stage={uiStage} open inspectorContainer={workspaceInspector} inspectorActionContainer={workspaceInspector} onClose={() => {}} chooseGitlab={async () => 'gitlab'} /></QueryClientProvider></MemoryRouter>)
-  fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
-  fireEvent.click(await screen.findByRole('button', { name: '检查分支更新' }))
-  expect(await screen.findByText('分支已有新提交，候选仍使用冻结的 commit。')).toBeInTheDocument()
-  expect(generationCandidatesApi.checkUiSource).toHaveBeenCalledWith('req', 'ui_surface', 'candidate-b', { expectedCandidateToken: 'token-b', gitlabConnectionId: 'gitlab' })
-})
-
 it('shows both sides of an import conflict before confirming the overwrite', async () => {
   const final: GenerationChainStage = { ...stage, stage: 'detailed_cases', label: '详细用例' }
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, stage: final.stage, format: 'json', content: JSON.stringify({ cases: [{ case_title: '验证登录' }] }) })
@@ -1048,31 +990,6 @@ it('当前版本的导入进度从其他会话更新时，旧选择和预览不�
     { expectedCurrentToken: 'current-token', selectedFunctionKeys: ['history:C3'] })
 })
 
-it('offers element-library import for adopted UI surface content', async () => {
-  const surfaceStage: GenerationChainStage = { stage: 'ui_surface', label: 'UI 元素盘点', order: 10, state: 'approved', upstreamStages: [] }
-  vi.mocked(generationChainApi.uiSurfaceElementImport).mockResolvedValue({
-    dryRun: true,
-    repository: { softwareRepositoryId: 'repo-1', name: '前台应用' },
-    groups: [{ routeTemplate: '/records', name: '记录', status: 'create', total: 1, create: 1, existing: 0, skipped: 0, verified: 1, pending: 0 }],
-    totals: { total: 1, create: 1, existing: 0, skipped: 0, verified: 1, pending: 0 },
-    skippedItems: [],
-    createdElementIds: [],
-  })
-  setup({
-    candidateId: 'surface-1',
-    content: JSON.stringify({ schemaVersion: 'ui_test_surface/1.0', app: {}, pages: [], controls: [] }),
-    format: 'json',
-  }, surfaceStage, 'ui')
-
-  const trigger = await screen.findByRole('button', { name: '导入元素库' })
-  expect(screen.getByRole('region', { name: '导入元素库' })).toBeInTheDocument()
-  fireEvent.click(trigger)
-  expect(await screen.findByText('本次可导入')).toBeInTheDocument()
-  expect(generationChainApi.uiSurfaceElementImport).toHaveBeenCalledWith('req', {
-    expectedCurrentToken: 'current-token',
-    dryRun: true,
-  })
-})
 
 it('shows cross-request coverage gaps for the adopted matched API result', async () => {
   const apiStage: GenerationChainStage = { ...stage, stage: 'generate', label: 'API 用例生成' }
@@ -1266,14 +1183,6 @@ it('上游版本变化只提示，确认生成前默认使用最新采用内容'
   expect(generationCandidatesApi.adopt).not.toHaveBeenCalled()
 })
 
-it('从上游变更提示直接进入 UI 盘点向导', async () => {
-  setup({ upstreamDrift: [{ chainKind: 'requirement_analysis', stage: 'extracting_text', usedCandidateId: 'old-id', usedSnapshotId: 's1', currentCandidateId: 'new-id', currentSnapshotId: 's2', status: 'outdated' }] },
-    { ...stage, stage: 'ui_surface', label: 'UI 元素盘点', upstreamStages: ['extracting_text'] }, 'ui')
-  fireEvent.click(await screen.findByRole('button', { name: '基于最新上游生成新候选' }))
-  expect(screen.getByRole('button', { name: '确认 UI 输入' })).toBeVisible()
-  expect(screen.queryByText('执行配置')).toBeNull()
-  expect(generationCandidatesApi.run).not.toHaveBeenCalled()
-})
 
 it('性能审查预选唯一模型并保留固定审查指令', async () => {
   setup({}, { ...stage, stage: 'perf_scenarios', label: '性能场景分析' }, 'perf')
@@ -1327,12 +1236,14 @@ it('录制完整但当前环境断言失败的候选可采用并预览导入', a
   }
   const output = { stage: 'ui_yaml', format: 'yaml', content: '- name: 登录', uiRecordedCases } as const
   vi.spyOn(api, 'getProjectUiTestSuites').mockResolvedValue(Object.assign([], { items: [], total: 0 }))
-  setup({ stage: 'ui_yaml', candidateId: null, content: null }, { ...stage, stage: 'ui_yaml', label: '用例 YAML' }, 'ui')
+  setup({ stage: 'ui_yaml', candidateId: null, content: null }, { ...stage, stage: 'ui_yaml', label: 'UI 录制生成' }, 'ui')
   vi.mocked(generationCandidatesApi.detail).mockResolvedValue({ ...candidate, ...output })
   vi.mocked(generationCandidatesApi.checkAdoption).mockResolvedValue({ canAdopt: true, lineageHash: 'lineage', blockingSources: [] })
   vi.mocked(generationCandidatesApi.adopt).mockResolvedValue({ requestId: 'request', candidateId: candidate.candidateId, contentToken: 'token-new', replayed: false })
   fireEvent.click(await screen.findByRole('button', { name: /候选 candidat/ }))
   expect(await screen.findByText(/1 条用例可在采用后导入/)).toBeVisible()
+  expect(screen.getByRole('button', { name: '录制式 UI 用例生成' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: /另生成版本|继续优化|编辑/ })).toBeNull()
   vi.mocked(generationCandidatesApi.current).mockResolvedValue({ ...current, ...output, candidateId: candidate.candidateId })
   fireEvent.click(screen.getByRole('button', { name: '采用' }))
   expect(await screen.findByRole('button', { name: '预览并导入' })).toBeEnabled()
@@ -1360,12 +1271,19 @@ it.each([false, true])('UI YAML 直接预览项目用例库的覆盖绑定与同
   vi.mocked(generationCandidatesApi.importCurrent).mockResolvedValue({
     imported: true, replayed: false, requiresConfirmation: false, changedCaseIds: ['old-case'], conflicts: [], importRecords: [],
   })
-  setup({ stage: 'ui_yaml', format: 'yaml', content: '- name: 登录', uiRecordedCases }, { ...stage, stage: 'ui_yaml', label: '用例 YAML' }, 'ui')
+  setup({ stage: 'ui_yaml', format: 'yaml', content: '- name: 登录', uiRecordedCases }, { ...stage, stage: 'ui_yaml', label: 'UI 录制生成' }, 'ui')
   if (recorded) {
     expect(await screen.findByText('部分覆盖 1')).toBeInTheDocument()
     fireEvent.click(screen.getByText('查看 YAML'))
     expect(await screen.findByDisplayValue('- name: 登录')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: '可视化' }))
+    expect(await screen.findByRole('region', { name: '录制结果' })).toBeVisible()
+  } else {
+    expect(await screen.findByDisplayValue('- name: 登录')).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: '可视化' })).toBeNull()
   }
+  expect(screen.getByRole('button', { name: '录制式 UI 用例生成' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: '生成新版本' })).toBeNull()
   fireEvent.click(await screen.findByRole('button', { name: '预览并导入' }))
   await waitFor(() => expect(screen.getByText(/表单登录.*部分覆盖.*不含验证码/)).toBeInTheDocument())
   expect(screen.getByText(/当前项目 · UI 用例库/)).toBeInTheDocument()
@@ -1379,8 +1297,12 @@ it('UI YAML 没有上游候选时也能打开录制配置', async () => {
   vi.spyOn(api, 'getApiEnvironments').mockResolvedValue([] as never)
   vi.spyOn(api, 'getProjectFunctionTestCases').mockResolvedValue([] as never)
   setup({ candidateId: null, content: null, stage: 'ui_yaml' },
-    { ...stage, state: 'not_started', stage: 'ui_yaml', upstreamStages: ['ui_surface', 'ui_design'] }, 'ui')
-  fireEvent.click(await screen.findByRole('button', { name: '录制式单用例生成（试点）' }))
-  expect(await screen.findByRole('button', { name: '开始录制' })).toBeDisabled()
+    { ...stage, state: 'not_started', stage: 'ui_yaml', label: 'UI 录制生成', upstreamStages: [] }, 'ui')
+  const start = await screen.findByRole('button', { name: '录制式 UI 用例生成' })
+  expect(screen.queryByRole('button', { name: '生成新版本' })).toBeNull()
+  fireEvent.click(start)
+  const dialog = await screen.findByRole('dialog', { name: '录制式 UI 用例生成' })
+  expect(generationCandidatesApi.run).not.toHaveBeenCalled()
+  expect(within(dialog).getByRole('button', { name: '开始录制' })).toBeDisabled()
   expect(await screen.findByText(/当前需求没有有效的正式功能用例/)).toBeInTheDocument()
 })

@@ -8,7 +8,6 @@ type Props = {
   candidate: CandidateDetail
   stageLabel: (stage: string) => string
   continueLabel: string
-  reviewOnly?: boolean
   canAdopt: boolean
   canContinue: boolean
   canEdit: boolean
@@ -29,7 +28,7 @@ type Props = {
 }
 
 export function CandidateStageActions({
-  candidate, stageLabel, continueLabel, reviewOnly, canAdopt, canContinue, canEdit, canRevise, canDispose,
+  candidate, stageLabel, continueLabel, canAdopt, canContinue, canEdit, canRevise, canDispose,
   loading, editing, revisionOpen, revisionDirty, currentActive, generate, onAdopt, onEdit, onSave, onCancelEdit, onRevise, onDispose,
 }: Props) {
   const references = candidate.blockingReferences ?? []
@@ -64,7 +63,7 @@ export function CandidateStageActions({
           onClick={generate.run}
         />
       ) : (
-        <span className="gc-candidate-dock-hint">{reviewOnly ? '待审核清单' : candidate.isCurrent ? '当前采用内容' : '采用后替换当前内容'}</span>
+        <span className="gc-candidate-dock-hint">{candidate.isCurrent ? '当前采用内容' : '采用后替换当前内容'}</span>
       )}
     </div>
     {editing ? <>

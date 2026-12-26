@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TestThemeProvider } from '@/test/TestThemeProvider'
 import type {
-  UiGenerationSourceInputs,
   UiGenerationSourceOptions,
   UiGenerationSourceRepository,
 } from '../api/generationChain.api'
@@ -46,28 +45,13 @@ function options(repositories = [repository()]): UiGenerationSourceOptions {
   }
 }
 
-const existingSource: UiGenerationSourceInputs = {
-  sourceKind: 'repository',
-  repository: {
-    repositoryId: 'repo-web',
-    pathWithNamespace: 'team/web',
-    branch: 'main',
-    commit: 'frozen123',
-    commitMode: 'profile',
-    profileCandidateId: 'pv1',
-    resolvedAt: '2026-11-09T10:00:00Z',
-  },
-  cases: [{ caseId: 'c1', title: '转换成功' }],
-}
-
 function mount({
-  sourceOptions = options(), canWrite = true, busy = false, existing,
+  sourceOptions = options(), canWrite = true, busy = false,
   onOpenProfile = vi.fn(), onOpenCandidate = vi.fn(),
 }: {
   sourceOptions?: UiGenerationSourceOptions
   canWrite?: boolean
   busy?: boolean
-  existing?: UiGenerationSourceInputs
   onOpenProfile?: () => void
   onOpenCandidate?: () => void
 } = {}) {
@@ -75,17 +59,28 @@ function mount({
   clients.push(client)
   render(<TestThemeProvider><QueryClientProvider client={client}>
     <UiGenerationSourcePanel sourceOptions={{ data: sourceOptions, loading: false }}
-      canWrite={canWrite} busy={busy} existingSource={existing}
+      canWrite={canWrite} busy={busy}
       onOpenProfile={onOpenProfile} onOpenCandidate={onOpenCandidate} />
   </QueryClientProvider></TestThemeProvider>)
   return { onOpenProfile, onOpenCandidate }
 }
 
-it('展示冻结来源并打开候选工作区', async () => {
-  const { onOpenCandidate } = mount({ existing: existingSource })
-  expect(screen.getByText('frozen123')).toBeInTheDocument()
-  expect(screen.getByText('1 条')).toBeInTheDocument()
-  await userEvent.setup().click(screen.getByRole('button', { name: '打开候选工作区' }))
+it('展示录制时默认参考的可用前端仓库', async () => {
+  const { onOpenCandidate } = mount({ sourceOptions: options([
+    repository({ repositoryId: 'unavailable', available: false, pathWithNamespace: 'disabled' }),
+    repository(),
+  ]) })
+  expect(screen.getByText('team/web')).toBeInTheDocument()
+  expect(screen.getByText('a1b2c3d4')).toBeInTheDocument()
+  expect(screen.getAllByRole('button')).toHaveLength(1)
+  await userEvent.setup().click(screen.getByRole('button', { name: '打开录制生成工作区' }))
+  expect(onOpenCandidate).toHaveBeenCalledOnce()
+})
+
+it('没有仓库画像时可以直接打开录制生成工作区', async () => {
+  const { onOpenCandidate } = mount({ sourceOptions: { currentProfile: null } })
+  expect(screen.getByText(/纯浏览器模式/)).toBeVisible()
+  await userEvent.setup().click(screen.getByRole('button', { name: '打开录制生成工作区' }))
   expect(onOpenCandidate).toHaveBeenCalledOnce()
 })
 
@@ -93,18 +88,18 @@ it('没有前端仓库时提示并可进入画像', async () => {
   const { onOpenProfile } = mount({ sourceOptions: options([repository({
     repositoryId: 'repo-api', role: 'backend', isFrontend: false,
   })]) })
-  expect(screen.getByText('画像未识别出前端仓库')).toBeInTheDocument()
+  expect(screen.getByText(/暂无可用前端仓库/)).toBeInTheDocument()
   await userEvent.setup().click(screen.getByRole('button', { name: '去生成仓库画像' }))
   expect(onOpenProfile).toHaveBeenCalledOnce()
 })
 
-it('只读成员可查看摘要但不能打开候选工作区', () => {
+it('只读成员可查看摘要但不能打开录制生成工作区', () => {
   mount({ canWrite: false })
   expect(screen.getByText('team/web')).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '打开候选工作区' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '打开录制生成工作区' })).not.toBeInTheDocument()
 })
 
-it('运行期间禁用候选工作区入口', () => {
+it('运行期间禁用录制生成工作区入口', () => {
   mount({ busy: true })
-  expect(screen.getByRole('button', { name: '打开候选工作区' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '打开录制生成工作区' })).toBeDisabled()
 })

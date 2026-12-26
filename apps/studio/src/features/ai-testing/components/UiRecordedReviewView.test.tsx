@@ -45,6 +45,7 @@ it('对照功能预期与 UI 步骤，展示证据并单条或批量重试', () 
       mismatch, { ...item, functionCaseId: 'd', status: 'partial', coverage: 'partial' }, incomplete],
   }} />)
   expect(screen.getByText(/3 条用例可在采用后导入（含 1 条当前环境断言未通过/)).toBeVisible()
+  expect(screen.getByText('纯浏览器 · 未参考源码')).toBeVisible()
   expect(screen.getByText('部分覆盖 1')).toBeVisible()
   expect(screen.getByText(/预期 · 显示列表/)).toBeVisible()
   expect(screen.getByText(/#1 进入首页/)).toBeVisible()

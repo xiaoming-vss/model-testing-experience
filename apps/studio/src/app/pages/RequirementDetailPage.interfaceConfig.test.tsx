@@ -107,7 +107,7 @@ function buildChains(apiConfigured: boolean): GenerationChain[] {
       label: 'UI 测试',
       configured: false,
       pendingCandidateCount: 0,
-      stages: [{ stage: 'ui_surface', label: 'UI 元素盘点', order: 0, state: 'not_started', upstreamStages: [] }],
+      stages: [{ stage: 'ui_yaml', label: 'UI 录制生成', order: 0, state: 'not_started', upstreamStages: [] }],
     },
   ]
 }

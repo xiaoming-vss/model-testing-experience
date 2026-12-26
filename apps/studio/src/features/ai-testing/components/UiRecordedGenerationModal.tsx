@@ -8,10 +8,10 @@ import { generationCandidatesApi } from '../api/generationCandidates.api'
 import type { UiRecordedCasesArtifact, UiRecordedWriteMode } from '../api/uiRecorded.contract'
 import { useExecutionConfig } from '../hooks/useExecutionConfig'
 import { useUiFunctionCases } from '../hooks/useUiFunctionCases'
-import { isFrontendRepository } from '../utils/uiGenerationSource'
+import { uiRecordingSource } from '../utils/uiGenerationSource'
 import { ExecutionConfigSection } from './ExecutionConfigSection'
 import { UiFunctionCasePicker } from './UiFunctionCasePicker'
-import type { UiGenerationSourceOptionsState } from './UiGenerationSourceConfig'
+import type { UiGenerationSourceOptionsState } from '../hooks/useUiGenerationSourceOptions'
 import taskStyles from '../styles/ai-task-detail.module.css'
 
 export type UiRecordedRetry = {
@@ -43,10 +43,7 @@ export function UiRecordedGenerationModal({ projectId, requirementId, sourceOpti
   const [confirmedEnv, setConfirmedEnv] = useState<string>()
   const [source, setSource] = useState(true)
   const [repoId, setRepoId] = useState<string>()
-  const profile = sourceOptions?.data?.currentProfile
-  const repos = profile?.repositories.filter(item => isFrontendRepository(item) && item.available && item.commit && !item.profileError) ?? []
-  const defaultId = sourceOptions?.data?.defaultRepositoryId ?? profile?.defaultRepositoryId
-  const repo = repos.find(item => item.repositoryId === (repoId ?? defaultId)) ?? repos[0]
+  const { profile, repositories: repos, repository: repo } = uiRecordingSource(sourceOptions?.data, repoId)
   const withSource = retry ? Boolean(retry.artifact.sourceRepository) : source && Boolean(repo)
   const config = useExecutionConfig({ projectId, enabled: true, gitlabMode: withSource ? 'single' : 'none' })
   const [instruction, setInstruction] = useState('')
@@ -89,7 +86,7 @@ export function UiRecordedGenerationModal({ projectId, requirementId, sourceOpti
   }
 
   return <Modal open centered width={760} className="gc-ui-input-modal" rootClassName={taskStyles.scope}
-    title={retry ? '重试录制用例' : '录制式单用例生成（试点）'} mask={{ closable: false }} closable={!saving}
+    title={retry ? '重试录制用例' : '录制式 UI 用例生成'} mask={{ closable: false }} closable={!saving}
     onCancel={() => { if (!saving) onClose() }} onOk={() => void submit()} okText={retry ? '开始重试' : '开始录制'}
     cancelText="取消" confirmLoading={saving} cancelButtonProps={{ disabled: saving }} okButtonProps={{ disabled: !enabled }}>
     <div className="grid min-w-0 gap-4" inert={saving}>

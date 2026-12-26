@@ -58,7 +58,7 @@ export function RepositoryProfileReportView({
         </span>
         <span className="ml-auto inline-flex items-center gap-1.5 text-[12px] text-[var(--app-surface-text-muted)] max-[560.01px]:ml-0 max-[560.01px]:basis-full">
           <InfoCircleOutlined aria-hidden />
-          UI 生成按角色选择源码仓库
+          UI 录制可选用前端仓库源码
         </span>
       </div>
       <div className="flex flex-col gap-3">

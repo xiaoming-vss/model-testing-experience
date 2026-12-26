@@ -12,7 +12,6 @@ const tokenFiles = new Set([
   'shared/styles/foundation-tokens.css',
   'shared/styles/surface-tokens.css',
   'shared/styles/chart-tokens.css',
-  'shared/styles/ui-stage-visual-tokens.css',
   'shared/styles/github-dark-tokens.css',
   'shared/styles/github-dark-foundation.css',
   'shared/styles/indigo-amber-light-tokens.css',
