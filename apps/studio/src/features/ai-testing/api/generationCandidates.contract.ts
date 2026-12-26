@@ -1,7 +1,6 @@
 import type { UiRecordedCasesArtifact } from './uiRecorded.contract'
 /** Candidate read contracts and target contracts for subsequent write flows. */
 import type { ApiMatchCaseSource, ApiMatchContext, ApiMatchOutputSources, MatchCoverage } from './apiInterfaceMatch.api'
-import type { UiGenerationSourceInputs } from './generationChain.api'
 export type CandidateChainKind = 'requirement_analysis' | 'function' | 'api' | 'ui' | 'perf'
 export type CandidateDisposition = 'available' | 'rejected'
 export type CandidateSourceTrace = {
@@ -87,7 +86,6 @@ export type CandidateDetail = CandidateSummary & {
   apiMatchDesignCoverage?: { coverageGaps: MatchCoverage[] }
   content: string
   format: string
-  sourceInputs?: UiGenerationSourceInputs | null
   materialContent?: string | null
   sourceTrace?: CandidateSourceTrace[]
   basisSources?: CandidateBasisSource[]
@@ -123,20 +121,16 @@ export type ReviewDraft = {
   cases: { case_id: string; case_module: string; case_title: string; precondition: string[]; test_steps: string[]; expected_results: string[] }[]
 }
 export type CandidateRunBody = {
-  functionCaseIds?: string[]
   resumeReviewId?: string
   perfRepositoryIds?: string[]
   includePerfReference?: boolean
   continuationRetry?: { expectedAttemptId: string | null }
   requiredCurrentSource?: CurrentSourceSelection
-  uiSurfaceBrowser?: import('./generationChain.api').UiSurfaceBrowserInput
   connectionId: string
   requestId?: string
   instruction?: string | null
   configJson?: unknown
-  sourceRepositoryId?: string | null
   sourceProfileCandidateId?: string | null
-  sourceCommitMode?: 'profile' | 'latest'
   gitlabConnectionId?: string
 } & (
   | { generationMode?: 'current'; sourceSelections?: [] }
@@ -152,7 +146,6 @@ export type CandidateAdoptBody = {
   continueAfter?: boolean
   connectionId?: string
   instruction?: string
-  gitlabConnectionId?: string
   comment?: string
 }
 export type CandidateEditBody = {
@@ -169,7 +162,6 @@ export type CandidateRevisionBody = {
   instruction: string
   requestId: string
   attachmentFileIds?: string[]
-  gitlabConnectionId?: string
 }
 export type CandidateDeriveResult = {
   requestId: string
@@ -227,7 +219,6 @@ export type CurrentStage = {
   invalidatedAt: string | null
   invalidatedReason: string | null
   active: boolean
-  sourceInputs?: UiGenerationSourceInputs | null
   materialContent?: string | null
   sourceTrace?: CandidateSourceTrace[]
   basisSources?: CandidateBasisSource[]

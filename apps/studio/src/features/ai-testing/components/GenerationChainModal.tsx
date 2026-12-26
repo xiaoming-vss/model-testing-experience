@@ -1,19 +1,19 @@
 import { canNavigateAway } from '@/shared/utils/unsavedChanges'
 import { Alert, Button, Spin } from 'antd'
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, Suspense } from 'react'
 import type { GenerationChainWorkspace } from '../hooks/useRequirementGenerationChain'
 import { getErrorMessage } from '@/utils/format'
 import type { ConfigExtractionTarget } from '../api/interfaceConfig.api'
 import { configExtractionSelection } from '../utils/configExtractionSelection'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
 import type { CandidateRunSourceGuard } from './CandidateStageWorkspace'
-import type { UiGenerationSourceOptionsState } from './UiGenerationSourceConfig'
+import type { UiGenerationSourceOptionsState } from '../hooks/useUiGenerationSourceOptions'
 
 const CandidateStageWorkspace = lazy(() => import('./CandidateStageWorkspace').then(module => ({ default: module.CandidateStageWorkspace })))
 const ConfigExtractionRecovery = lazy(() => import('./ApiMatchExtractionWorkspace').then(module => ({ default: module.ConfigExtractionRecovery })))
 
 /** Present the current stage through the candidate workflow. */
-export function GenerationChainModal({ workspace, requirementId, requirementName, projectId, actorId, open, onClose, onOpenUiSource, onOpenConfig, inspectorContainer, inspectorActionContainer, uiSourceOptions, onOpenProfile, chooseGitlab, gitlabDialog, extractionTarget, onOpenExtraction }: {
+export function GenerationChainModal({ workspace, requirementId, requirementName, projectId, actorId, open, onClose, onOpenUiSource, onOpenConfig, inspectorContainer, inspectorActionContainer, uiSourceOptions, extractionTarget, onOpenExtraction }: {
   workspace: GenerationChainWorkspace
   requirementId: string
   requirementName: string
@@ -28,9 +28,6 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
   inspectorContainer?: HTMLElement | null
   inspectorActionContainer?: HTMLElement | null
   uiSourceOptions?: UiGenerationSourceOptionsState
-  onOpenProfile?: () => void
-  chooseGitlab?: (projectId: string) => Promise<string>
-  gitlabDialog?: ReactNode
 }) {
   const { chain, stage, selected, detail } = workspace
   if (!selected) return null
@@ -44,7 +41,7 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
       perfTarget={selected.perfTarget} openPerf={target=>{if(canNavigateAway())workspace.openStage('perf',target.stage,target)}}
       projectId={projectId} kind={selected.kind} stage={stage} open={open} onClose={onClose}
       inspectorContainer={inspectorContainer} inspectorActionContainer={inspectorActionContainer} runSourceGuard={runSourceGuard}
-      uiSourceOptions={uiSourceOptions} onOpenProfile={onOpenProfile} chooseGitlab={chooseGitlab} gitlabDialog={gitlabDialog} /></Suspense>
+      uiSourceOptions={uiSourceOptions} /></Suspense>
     : <GenerationArtifactFrame open={open} onCancel={onClose} footer={null}
     className="generation-chain-modal" title={stage?.label ?? '阶段详情'}>
     {detail.isPending ? <div className="flex min-h-0 flex-1 items-center justify-center"><Spin /></div>
@@ -54,8 +51,8 @@ export function GenerationChainModal({ workspace, requirementId, requirementName
           ? <Alert showIcon type="info" title="请先在统一接口配置中准备并采用接口清单"
               action={onOpenConfig ? <Button type="primary" onClick={onOpenConfig}>打开接口配置</Button> : undefined} />
           : selected.kind === 'ui'
-            ? <Alert showIcon type="info" title="请先查看 UI 生成来源"
-                action={<Button type="primary" onClick={onOpenUiSource}>查看生成来源</Button>} />
+            ? <Alert showIcon type="info" title="打开 UI 录制生成工作区以开始录制"
+                action={<Button type="primary" onClick={onOpenUiSource}>查看录制设置</Button>} />
             : <Alert showIcon type="info" title="当前阶段暂不可用"
                 action={<Button onClick={onClose}>返回生成全景</Button>} />}
   </GenerationArtifactFrame>

@@ -7,7 +7,7 @@ import { RequirementGenerationCanvas } from './RequirementGenerationCanvas'
 
 const chain: GenerationChain = {
   kind: 'api', label: 'API 测试', configured: true, taskId: 'task', runId: 'run',
-  active: false, busy: false, sourceChanged: false, pendingCandidateCount: 0,
+  active: false, busy: false, pendingCandidateCount: 0,
   stages: [
     { stage: 'interface_extract', label: '接口配置提取', order: 0, state: 'not_started', upstreamStages: [] },
     { stage: 'api_design', label: '接口用例设计', order: 1, state: 'not_started', upstreamStages: ['interface_extract'] },
@@ -50,6 +50,22 @@ function renderCanvas() {
 }
 
 describe('RequirementGenerationCanvas', () => {
+  it('UI 分组只显示录制生成阶段，点击进入对应工作区', () => {
+    const onOpenStage = vi.fn()
+    const ui: GenerationChain = {
+      kind: 'ui', label: 'UI 测试', configured: true, candidateMode: true, pendingCandidateCount: 0,
+      stages: [{ stage: 'ui_yaml', label: 'UI 录制生成', order: 0, state: 'not_started', upstreamStages: [] }],
+    }
+    const { container } = render(<TestThemeProvider>
+      <RequirementGenerationCanvas canWrite chains={[ui]} special={null} sourceSelected={null}
+        onSelectSource={() => {}} onOpenStage={onOpenStage} onOpenSpecial={() => {}} onInitialize={() => {}} />
+    </TestThemeProvider>)
+    expect(container.querySelectorAll('.gc-flow-stage')).toHaveLength(1)
+    const card = screen.getByText('UI 录制生成').closest('button')!
+    fireEvent.click(card)
+    expect(onOpenStage).toHaveBeenCalledWith('ui', ui.stages[0], card)
+  })
+
   it('容器尺寸变化后重新适配视口，而不是保留旧缩放', async () => {
     const { container } = renderCanvas()
     const frame = container.querySelector<HTMLElement>('.gc-canvas-frame')

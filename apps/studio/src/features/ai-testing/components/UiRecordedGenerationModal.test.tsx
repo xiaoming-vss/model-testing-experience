@@ -40,6 +40,7 @@ function mount(withProfile = false, retry?: UiRecordedRetry) {
 
 it('纯浏览器模式跨页选择有效用例，按搜索结果切换分组且无需 GitLab', async () => {
   const { run, gitlab, onStarted } = mount()
+  await waitFor(() => expect(screen.getByRole('dialog', { name: '录制式 UI 用例生成' })).toBeVisible())
   expect(await screen.findByText(/所选用例涉及写操作/)).toBeInTheDocument()
   expect(screen.getByText(/已选 2 \/ 2/)).toBeInTheDocument()
   expect(screen.getByText(/https:\/\/qa.test/)).toBeInTheDocument()

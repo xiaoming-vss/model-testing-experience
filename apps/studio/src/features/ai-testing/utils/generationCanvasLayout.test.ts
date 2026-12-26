@@ -11,7 +11,7 @@ const roots: CanvasFitItem[] = [
   { id: 'group:requirement_analysis', x: positions.requirement_analysis.x, y: positions.requirement_analysis.y, width: positions.requirement_analysis.width, height: 320, staggered: false },
   { id: 'group:function', x: positions.function.x, y: positions.function.y, width: positions.function.width + stageGap + itemWidth, height: 280, staggered: false },
   { id: 'group:api', x: positions.api.x, y: positions.api.y, width: positions.api.width + staggeredExtraWidth, height: 280, staggered: true },
-  { id: 'group:ui', x: positions.ui.x, y: positions.ui.y, width: positions.ui.width + staggeredExtraWidth, height: 280, staggered: true },
+  { id: 'group:ui', x: positions.ui.x, y: positions.ui.y, width: positions.ui.width, height: 144, staggered: false },
   { id: 'group:perf', x: positions.perf.x, y: positions.perf.y, width: positions.perf.width + staggeredExtraWidth, height: 280, staggered: true },
 ]
 
