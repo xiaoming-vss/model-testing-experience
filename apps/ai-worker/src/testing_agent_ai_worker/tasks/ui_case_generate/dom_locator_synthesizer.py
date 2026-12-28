@@ -1,5 +1,6 @@
 """Derive replay selectors from a live node, never from a model's selector guess."""
 
+import json
 from typing import Literal, TypedDict
 
 from playwright.async_api import ElementHandle, Error, Locator, Page
@@ -84,7 +85,7 @@ _CANDIDATES = r"""
       input:({checkbox:'checkbox',radio:'radio',submit:'button',button:'button'})[el.type] || 'textbox'})[tag];
     name ||= label || norm((attr('aria-labelledby') || '').split(/\s+/)
       .map(id=>document.getElementById(id)?.textContent).join(' ')) || norm(el.innerText) || attr('title');
-    if (role && name) add('role',role+'::'+name);
+    if (role && name) add('role',JSON.stringify({role,name,exact:true}));
   } else {
     for (const key of ['placeholder','aria-label']) {
       if (attr(key) && verify('css','['+key+'="'+CSS.escape(attr(key))+'"]')) return result;
@@ -131,8 +132,22 @@ _CANDIDATES = r"""
 
 
 def replay_locator(page: Page, kind: str, value: str) -> Locator:
-    """Mirror api-ui-worker's matching semantics, including non-exact names."""
+    """Mirror api-ui-worker's matching semantics, including JSON role exact flags."""
     if kind == "role":
+        if value.startswith("{"):
+            parsed = json.loads(value)
+            if not isinstance(parsed, dict):
+                raise ValueError("role JSON 定位器必须是对象")
+            role = parsed.get("role")
+            name = parsed.get("name")
+            exact = parsed.get("exact")
+            if not isinstance(role, str) or not role:
+                raise ValueError("role 定位器缺少 role")
+            if exact is not None and not isinstance(exact, bool):
+                raise ValueError("role 定位器的 exact 必须是布尔值")
+            if name:
+                return page.get_by_role(role, name=str(name), exact=bool(exact))
+            return page.get_by_role(role)
         role, _, name = value.partition("::")
         return page.get_by_role(role, name=name or None)
     if kind == "xpath":
@@ -183,7 +198,7 @@ async def synthesize_locator(
                         return VerifiedLocator(
                             locatorType=kind, locatorValue=value, actual_matches=data["matches"]
                         )
-                except Error:
+                except (Error, ValueError):
                     # E.g. a custom role unsupported by Playwright.
                     continue
     finally:

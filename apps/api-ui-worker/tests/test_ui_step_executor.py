@@ -214,3 +214,52 @@ def test_upload_step_separates_a_missing_file_from_a_lost_lease(
 
     with pytest.raises(expected):
         asyncio.run(StepExecutor().execute(step, 1, context))
+
+
+def test_resolve_role_locator_supports_json_exact_and_legacy_syntax() -> None:
+    from test_worker.ui.locator import resolve_locator
+
+    calls: list[tuple[str, str | None, bool | None]] = []
+
+    class FakePage:
+        def get_by_role(
+            self, role: str, *, name: str | None = None, exact: bool | None = None
+        ):
+            calls.append((role, name, exact))
+            return (role, name, exact)
+
+    page = FakePage()
+    assert resolve_locator(
+        page,
+        UiStepDefinition(
+            keyword="click",
+            locator_type="role",
+            locator_value='{"role":"menuitem","name":"视频采集","exact":true}',
+        ),
+    ) == ("menuitem", "视频采集", True)
+    assert resolve_locator(
+        page,
+        UiStepDefinition(
+            keyword="click",
+            locator_type="role",
+            locator_value='{"role":"menuitem","name":"视频采集"}',
+        ),
+    ) == ("menuitem", "视频采集", False)
+    assert resolve_locator(
+        page,
+        UiStepDefinition(
+            keyword="click",
+            locator_type="role",
+            locator_value="menuitem::视频采集",
+        ),
+    ) == ("menuitem", "视频采集", None)
+
+    with pytest.raises(ValueError, match="exact"):
+        resolve_locator(
+            page,
+            UiStepDefinition(
+                keyword="click",
+                locator_type="role",
+                locator_value='{"role":"menuitem","name":"视频采集","exact":"true"}',
+            ),
+        )

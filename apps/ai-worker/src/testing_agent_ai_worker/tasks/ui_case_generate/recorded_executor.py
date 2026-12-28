@@ -268,7 +268,12 @@ class Recording:
         async with asyncio.timeout(self.settings.browser_exploration_seconds):
             self.mismatched_orders.update(
                 await verify_repaired_steps(
-                    verifier.browser, self.settings, templates, verifier.render
+                    verifier.browser,
+                    self.settings,
+                    templates,
+                    verifier.render,
+                    known_mismatches=self.mismatched_orders,
+                    state_assertion_orders={step["orderNo"] for step in self.state_assertions},
                 )
             )
 

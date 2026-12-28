@@ -87,7 +87,7 @@ class SynthesizerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("语义标注", result["locatorValue"])
         self.assertIn("@aria-checked='false'", result["locatorValue"])
         button = await self.verify(await self.page.get_by_text("登录").element_handle())
-        self.assertEqual(button["locatorValue"], "button::登录")
+        self.assertEqual(button["locatorValue"], '{"role":"button","name":"登录","exact":true}')
 
     async def test_replay_semantics_and_state_fallbacks(self):
         await self.page.set_content("""
@@ -100,7 +100,7 @@ class SynthesizerTests(unittest.IsolatedAsyncioTestCase):
         <div class="ant-switch"></div><span role="switch"></span>
         """)
         nodes = await self.page.query_selector_all("input,button,div,span[role]")
-        for node, kind in zip(nodes, ["test_id", "css", "placeholder", "label", "css", "role"]):
+        for node, kind in zip(nodes, ["test_id", "css", "placeholder", "label", "role", "role"]):
             self.assertEqual((await self.verify(node))["locatorType"], kind)
         for node in nodes[6:8]:
             await self.verify(node, "checked")
@@ -108,6 +108,20 @@ class SynthesizerTests(unittest.IsolatedAsyncioTestCase):
         await self.verify(nodes[8], "unchecked")
         with self.assertRaises(Blocked):
             await synthesize_locator(self.page, nodes[-1], "checked")
+
+    async def test_role_exact_disambiguates_prefix_overlapping_menuitems(self):
+        await self.page.set_content("""
+        <div role="menuitem">视频采集统计</div>
+        <div role="menuitem">视频采集</div>
+        """)
+        items = await self.page.query_selector_all("[role=menuitem]")
+        loc = await self.verify(items[1])
+        self.assertEqual(loc["locatorType"], "role")
+        self.assertEqual(loc["locatorValue"], '{"role":"menuitem","name":"视频采集","exact":true}')
+        matched = await replay_locator(
+            self.page, loc["locatorType"], loc["locatorValue"]
+        ).all_inner_texts()
+        self.assertEqual(matched, ["视频采集"])
 
 
 def fixture(test, base="https://example.org", settings=None):
@@ -758,3 +772,57 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Blocked):
             await self.recording.repair(self.case, self.row, self.row["stepsJson"])
         self.assertEqual(self.row["stepsJson"][0]["locatorValue"], "#target")
+
+    async def test_verify_repaired_steps_tolerates_known_state_assertion_timeout(self):
+        from contextlib import asynccontextmanager
+
+        from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
+        from testing_agent_ai_worker.tasks.ui_case_generate.browser_use_session import (
+            verify_repaired_steps,
+        )
+
+        browser = GuardedPage("https://example.org", "read_only", None)
+        fake_locator = Mock()
+        fake_locator.wait_for = AsyncMock(side_effect=PlaywrightTimeoutError("Timeout 1000ms"))
+
+        @asynccontextmanager
+        async def fake_page(_self, settings):
+            browser.page = Mock(url="https://example.org/detail")
+            browser.page.locator = Mock(return_value=fake_locator)
+            yield "/tmp"
+
+        steps = [
+            dict(
+                orderNo=1,
+                keyword="assert_visible",
+                stepName="断言深度信息关闭",
+                locatorType="xpath",
+                locatorValue="//div[@role='switch'][@aria-checked='false']",
+                operationValue="1000",
+                enabled=True,
+                continueOnFailure=False,
+            )
+        ]
+
+        async def render(_keyword: str, value: str) -> str:
+            return value
+
+        with patch.object(GuardedPage, "playwright_page", fake_page):
+            mismatches = await verify_repaired_steps(
+                browser,
+                UiGenerationConfig(),
+                steps,
+                render,
+                known_mismatches={1},
+            )
+            self.assertEqual(mismatches, {1})
+
+            with self.assertRaises(Blocked) as err:
+                await verify_repaired_steps(
+                    browser,
+                    UiGenerationConfig(),
+                    steps,
+                    render,
+                )
+            self.assertEqual(err.exception.category, "locator_ambiguous")

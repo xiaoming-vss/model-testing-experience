@@ -22,6 +22,9 @@ from playwright.async_api import (
     Route,
     async_playwright,
 )
+from playwright.async_api import (
+    TimeoutError as PlaywrightTimeoutError,
+)
 
 from testing_agent_ai_worker.config.models import UiGenerationConfig
 
@@ -339,9 +342,13 @@ async def verify_repaired_steps(
     settings: UiGenerationConfig,
     steps: list[dict],
     render: Callable[[str, str], Awaitable[str]],
+    *,
+    known_mismatches: set[int] | None = None,
+    state_assertion_orders: set[int] | None = None,
 ) -> set[int]:
     """Check all locators in isolation. Independent replay decides assertion failures."""
     mismatches = set()
+    tolerated = (known_mismatches or set()) | (state_assertion_orders or set())
     try:
         async with browser.playwright_page(settings):
             for step in steps:
@@ -356,8 +363,13 @@ async def verify_repaired_steps(
                     if keyword == "assert_visible":
                         if not 0 < int(value) <= 30000:
                             raise Blocked("repair_exhausted", "等待时间超出录制范围")
-                        await locator.wait_for(state="visible", timeout=int(value))
-                        mismatch = False
+                        try:
+                            await locator.wait_for(state="visible", timeout=int(value))
+                            mismatch = False
+                        except PlaywrightTimeoutError:
+                            if step["orderNo"] not in tolerated:
+                                raise
+                            mismatch = True
                     else:
                         element = await locator.element_handle()
                         try:
@@ -374,7 +386,7 @@ async def verify_repaired_steps(
             browser.check(finish=True)
             if browser.wrote:
                 raise Blocked("test_data", "写入结果需先查证，禁止自动重复提交")
-    except Error:
+    except (Error, ValueError):
         if browser.blocked:
             raise browser.blocked from None
         if browser.wrote:

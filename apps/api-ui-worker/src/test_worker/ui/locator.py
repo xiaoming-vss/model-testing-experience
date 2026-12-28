@@ -73,12 +73,17 @@ def _resolve_role_locator(page: Page, locator_value: str) -> Locator:
         Playwright 定位器对象
     """
     if locator_value.startswith("{"):
-        # JSON 格式: {"role": "button", "name": "确定"}
+        # JSON 格式: {"role": "button", "name": "确定", "exact": true}
         parsed = json.loads(locator_value)
+        if not isinstance(parsed, dict):
+            raise ValueError("role JSON 定位器必须是对象")
         role = _aria_role(parsed.get("role"))
         name = parsed.get("name")
+        exact = parsed.get("exact")
+        if exact is not None and not isinstance(exact, bool):
+            raise ValueError("role 定位器的 exact 必须是布尔值")
         if name:
-            return page.get_by_role(role, name=str(name))
+            return page.get_by_role(role, name=str(name), exact=bool(exact))
         return page.get_by_role(role)
 
     # role::name 格式: button::确定
