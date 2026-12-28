@@ -170,20 +170,29 @@ async def synthesize_locator(
     role: str | None = None,
     name: str | None = None,
 ) -> VerifiedLocator:
-    target = element
-    if state_check:
-        handle = await element.evaluate_handle(
-            """el => {
-              const sel = '[role=switch],[role=checkbox],input[type=checkbox],'
-                + '.ant-switch,.el-switch,.n-switch,[aria-checked]';
-              const up = el.closest(sel);
-              if (up) return up;
-              const down = el.querySelectorAll(sel);
-              return down.length === 1 ? down[0] : el;
-            }"""
-        )
-        target = handle.as_element()
+    handle = await element.evaluate_handle(
+        """(el, state) => {
+          if (state) {
+            const sel = '[role=switch],[role=checkbox],input[type=checkbox],'
+              + '.ant-switch,.el-switch,.n-switch,[aria-checked]';
+            const up = el.closest(sel);
+            if (up) return up;
+            const down = el.querySelectorAll(sel);
+            return down.length === 1 ? down[0] : null;
+          }
+          if (!el.matches('svg,path,use,g,circle,rect,polygon,polyline,line,i,span') &&
+              !el.closest('svg')) return null;
+          const control = el.closest('button,a,[role=button],[role=menuitem],'
+            + '[role=tab],[role=option],[role=link]');
+          return control === el ? null : control;
+        }""",
+        state_check,
+    )
     try:
+        target = handle.as_element() or element
+        if target is not element:
+            # The indexed node's accessibility data does not describe its enclosing control.
+            role = name = None
         data = await target.evaluate(_CANDIDATES, dict(state=state_check, role=role, name=name))
         if data:
             for kind, value in data["candidates"]:
@@ -202,6 +211,5 @@ async def synthesize_locator(
                     # E.g. a custom role unsupported by Playwright.
                     continue
     finally:
-        if state_check:
-            await handle.dispose()
+        await handle.dispose()
     raise Blocked("locator_ambiguous", "无法唯一定位控件或核实所需状态")

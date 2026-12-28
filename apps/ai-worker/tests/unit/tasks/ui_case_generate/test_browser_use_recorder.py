@@ -109,6 +109,31 @@ class SynthesizerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Blocked):
             await synthesize_locator(self.page, nodes[-1], "checked")
 
+    async def test_inner_icons_replay_on_the_exact_interactive_control(self):
+        await self.page.set_content("""
+        <button><i></i>进入</button><button>进入详情</button>
+        <div role="menuitem"><svg><path/></svg><span>视频采集</span></div>
+        <div role="menuitem">视频采集统计</div>
+        <span>独立文本</span>
+        """)
+        for selector, role, name in [
+            ("i", "button", "进入"),
+            ("svg", "menuitem", "视频采集"),
+            ("path", "menuitem", "视频采集"),
+            ("div span", "menuitem", "视频采集"),
+        ]:
+            with self.subTest(selector=selector):
+                icon = await self.page.query_selector(selector)
+                loc = await synthesize_locator(self.page, icon, role="img", name="图标")
+                self.assertEqual(loc["locatorType"], "role")
+                self.assertEqual(
+                    json.loads(loc["locatorValue"]), {"role": role, "name": name, "exact": True}
+                )
+                replay = replay_locator(self.page, loc["locatorType"], loc["locatorValue"])
+                self.assertEqual(await replay.all_inner_texts(), [name])
+                self.assertTrue(await replay.evaluate("(el,icon) => el.contains(icon)", icon))
+        await self.verify(await self.page.query_selector("body > span"))
+
     async def test_role_exact_disambiguates_prefix_overlapping_menuitems(self):
         await self.page.set_content("""
         <div role="menuitem">视频采集统计</div>
@@ -297,6 +322,62 @@ class BrowserUseTests(unittest.IsolatedAsyncioTestCase):
                 await browser.page.goto(self.rec.base + "/redirect")
             self.assertEqual(browser.blocked.category, "environment")
             self.assertEqual(hits, [])
+
+    async def test_click_recovers_from_stale_index_and_detached_node(self):
+        from contextlib import asynccontextmanager
+
+        browser = self.rec.browser
+        action = self.rec.tools().registry.execute_action
+        self.recording.secrets.add("SECRET-MARKER")
+        async with browser.playwright_page(self.recording.settings):
+            await browser.page.set_content("<button>旧按钮</button>")
+            detached = await browser.page.query_selector("button")
+            await browser.page.set_content(
+                "<button onclick=\"this.innerText='已进入'\">进入</button>"
+            )
+            current = await browser.page.query_selector("button")
+
+            @asynccontextmanager
+            async def by_index(index):
+                if index == 1:
+                    raise Blocked("locator_ambiguous", "失效 SECRET-MARKER")
+                yield {2: detached, 3: current}[index], {}
+
+            browser.element = by_index
+            with self.assertLogs(BrowserUseRecorder.__module__, level="WARNING") as logs:
+                for index in (1, 2):
+                    result = await action("click", dict(index=index))
+                    self.assertIsNone(browser.blocked)
+                    self.assertFalse(result.is_done)
+                    self.assertIn(f"索引 {index} 已失效或无法唯一定位", result.error)
+                    self.assertEqual(self.row["stepsJson"], [])
+            warnings = "\n".join(logs.output)
+            self.assertIn(f"task_id={self.recording.task.task_id}", warnings)
+            self.assertIn("失效 <redacted>", warnings)
+            self.assertNotIn("SECRET-MARKER", warnings)
+            self.assertIn("keyword=click index=2 state=None", warnings)
+            result = await action("click", dict(index=3))
+            self.assertIsNone(result.error)
+            self.assertEqual(await current.inner_text(), "已进入")
+            self.assertEqual([s["keyword"] for s in self.row["stepsJson"]], ["click"])
+
+    async def test_three_consecutive_stale_clicks_stop_exploration(self):
+        from browser_use.llm.views import ChatInvokeCompletion
+
+        async def stale_click(messages, output_format, **kwargs):
+            action = {"click": {"index": 999999}}
+            return ChatInvokeCompletion(completion=output_format(action=[action]), usage=None)
+
+        with (
+            patch("browser_use.ChatOpenAI.ainvoke", side_effect=stale_click) as invoke,
+            self.assertLogs(BrowserUseRecorder.__module__, level="WARNING") as logs,
+            self.assertRaises(Blocked) as stopped,
+        ):
+            await self.rec.run()
+        self.assertEqual(invoke.await_count, 3)
+        self.assertEqual(sum("keyword=click index=999999" in line for line in logs.output), 3)
+        self.assertEqual(stopped.exception.category, "environment")
+        self.assertEqual([s["keyword"] for s in self.row["stepsJson"]], ["open"])
 
     async def test_agent_and_real_indexed_dom(self):
         from browser_use import ChatOpenAI
@@ -754,10 +835,38 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
                 self.rec.browser.blocked = None
                 self.rec.browser.write = mode
                 self.element.evaluate.return_value = label
-                await self.action(action, dict(index=1, **args))
+                result = await self.action(action, dict(index=1, **args))
+                self.assertTrue(result.is_done)
+                self.assertFalse(result.success)
                 self.assertEqual(self.rec.browser.blocked.category, category)
         self.element.click.assert_not_awaited()
         self.element.press.assert_not_awaited()
+        self.assertEqual(self.row["stepsJson"], [])
+
+    async def test_stale_state_check_requests_a_switch_or_checkbox(self):
+        stale = Blocked("locator_ambiguous", "元素索引已失效")
+        with patch.object(self.rec.browser, "element", side_effect=stale):
+            result = await self.action(
+                "assert_element_visible",
+                dict(
+                    source_step_no=1,
+                    index=1,
+                    quote="网址。",
+                    step_name="状态",
+                    state_check="checked",
+                ),
+            )
+        self.assertIn("switch/checkbox", result.error)
+        self.assertIsNone(self.rec.browser.blocked)
+        self.assertEqual(self.row["stepsJson"], [])
+
+    async def test_environment_block_during_lookup_stops_click(self):
+        with patch.object(self.rec.browser, "element", side_effect=Blocked("environment", "跨源")):
+            result = await self.action("click", dict(index=1))
+        self.assertTrue(result.is_done)
+        self.assertFalse(result.success)
+        self.assertEqual(self.rec.browser.blocked.category, "environment")
+        self.element.click.assert_not_awaited()
         self.assertEqual(self.row["stepsJson"], [])
 
     async def test_locator_repair_cannot_remove_checked_condition(self):

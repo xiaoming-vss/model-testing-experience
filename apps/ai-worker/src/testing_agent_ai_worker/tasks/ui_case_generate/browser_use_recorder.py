@@ -6,6 +6,7 @@ import logging
 import re
 import shutil
 import time
+from contextlib import AsyncExitStack
 from functools import wraps
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import quote, urljoin
@@ -202,15 +203,31 @@ class BrowserUseRecorder:
         start = time.monotonic()
         try:
             if index is not None:
-                async with browser.element(index) as (element, ax):
+                # Recover only during lookup, before an action could have side effects.
+                async with AsyncExitStack() as stack:
                     try:
+                        element, ax = await stack.enter_async_context(browser.element(index))
                         locator = await synthesize_locator(browser.page, element, state, **ax)
                     except Blocked as exc:
-                        if exc.category == "locator_ambiguous" and state:
+                        if exc.category != "locator_ambiguous":
+                            raise
+                        LOGGER.warning(
+                            "Browser-Use locator_ambiguous task_id=%s keyword=%s "
+                            "index=%s state=%s reason=%s",
+                            self.recording.task.task_id,
+                            keyword,
+                            index,
+                            state,
+                            self.recording.clean(exc.reason),
+                        )
+                        if state:
                             raise ValueError(
                                 f"索引 {index} 不是可核实状态的开关/复选框，请改选对应的 switch/checkbox 控件索引"
                             ) from None
-                        raise
+                        raise ValueError(
+                            f"索引 {index} 已失效或无法唯一定位（可能页面正在跳转或刷新，或选到了内部图标节点），"
+                            "请重新查看最新页面并改选目标控件索引"
+                        ) from None
                     step.update(
                         locatorType=locator["locatorType"], locatorValue=locator["locatorValue"]
                     )
