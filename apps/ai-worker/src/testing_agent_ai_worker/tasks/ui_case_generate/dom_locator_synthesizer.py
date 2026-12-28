@@ -1,6 +1,8 @@
 """Derive replay selectors from a live node, never from a model's selector guess."""
 
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Literal, TypedDict
 
 from playwright.async_api import ElementHandle, Error, Locator, Page
@@ -162,16 +164,18 @@ def replay_locator(page: Page, kind: str, value: str) -> Locator:
     }[kind](value)
 
 
-async def synthesize_locator(
-    page: Page,
+@asynccontextmanager
+async def resolve_interaction_target(
     element: ElementHandle,
-    state_check: StateCheck | None = None,
     *,
-    role: str | None = None,
-    name: str | None = None,
-) -> VerifiedLocator:
+    state_check: StateCheck | None = None,
+    promote_control: bool = False,
+) -> AsyncIterator[ElementHandle]:
+    if not state_check and not promote_control:
+        yield element
+        return
     handle = await element.evaluate_handle(
-        """(el, state) => {
+        r"""(el, state) => {
           if (state) {
             const sel = '[role=switch],[role=checkbox],input[type=checkbox],'
               + '.ant-switch,.el-switch,.n-switch,[aria-checked]';
@@ -184,12 +188,42 @@ async def synthesize_locator(
               !el.closest('svg')) return null;
           const control = el.closest('button,a,[role=button],[role=menuitem],'
             + '[role=tab],[role=option],[role=link]');
-          return control === el ? null : control;
+          if (!control || control === el) return null;
+          const interactive = 'button,a,input,select,textarea,[role],[tabindex],[onclick],[contenteditable]';
+          for (let node = el; node !== control; node = node.parentElement) {
+            if (node.matches(interactive) || node.onclick) return null;
+          }
+          if (el.matches('span,i')) {
+            const norm = node => (node.innerText || '').trim().replace(/\s+/g, ' ');
+            const text = norm(el);
+            if (el.matches('span') && !text) return null;
+            if (text && text !== norm(control)) return null;
+            if (control.querySelector(interactive) ||
+                getComputedStyle(el).pointerEvents !== getComputedStyle(control).pointerEvents)
+              return null;
+          }
+          return control;
         }""",
         state_check,
     )
     try:
-        target = handle.as_element() or element
+        yield handle.as_element() or element
+    finally:
+        await handle.dispose()
+
+
+async def synthesize_locator(
+    page: Page,
+    element: ElementHandle,
+    state_check: StateCheck | None = None,
+    *,
+    role: str | None = None,
+    name: str | None = None,
+    promote_control: bool = False,
+) -> VerifiedLocator:
+    async with resolve_interaction_target(
+        element, state_check=state_check, promote_control=promote_control
+    ) as target:
         if target is not element:
             # The indexed node's accessibility data does not describe its enclosing control.
             role = name = None
@@ -210,6 +244,4 @@ async def synthesize_locator(
                 except (Error, ValueError):
                     # E.g. a custom role unsupported by Playwright.
                     continue
-    finally:
-        await handle.dispose()
     raise Blocked("locator_ambiguous", "无法唯一定位控件或核实所需状态")

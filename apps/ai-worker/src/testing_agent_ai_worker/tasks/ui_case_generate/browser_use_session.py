@@ -281,9 +281,12 @@ class GuardedPage:
         if node is None or node.target_id != self.session.agent_focus_target_id:
             raise Blocked("locator_ambiguous", "元素索引已失效")
         key = uuid4().hex
-        resolved = await self.cdp.send("DOM.resolveNode", {"backendNodeId": node.backend_node_id})
-        oid = resolved["object"]["objectId"]
+        oid = None
         try:
+            resolved = await self.cdp.send(
+                "DOM.resolveNode", {"backendNodeId": node.backend_node_id}
+            )
+            oid = resolved["object"]["objectId"]
             await self.cdp.send(
                 "Runtime.callFunctionOn",
                 {
@@ -295,8 +298,12 @@ class GuardedPage:
             handle = await self.page.evaluate_handle(
                 "k=>{const el=window[k]; delete window[k]; return el}", key
             )
+        except Error:
+            raise Blocked("locator_ambiguous", "元素索引已失效") from None
         finally:
-            await self.cdp.send("Runtime.releaseObject", {"objectId": oid})
+            if oid is not None:
+                with suppress(Error):
+                    await self.cdp.send("Runtime.releaseObject", {"objectId": oid})
         try:
             if not (element := handle.as_element()):
                 raise Blocked("locator_ambiguous", "无法解析所选页面元素")

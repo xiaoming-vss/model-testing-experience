@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import unittest
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
@@ -124,7 +125,9 @@ class SynthesizerTests(unittest.IsolatedAsyncioTestCase):
         ]:
             with self.subTest(selector=selector):
                 icon = await self.page.query_selector(selector)
-                loc = await synthesize_locator(self.page, icon, role="img", name="图标")
+                loc = await synthesize_locator(
+                    self.page, icon, role="img", name="图标", promote_control=True
+                )
                 self.assertEqual(loc["locatorType"], "role")
                 self.assertEqual(
                     json.loads(loc["locatorValue"]), {"role": role, "name": name, "exact": True}
@@ -323,9 +326,105 @@ class BrowserUseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(browser.blocked.category, "environment")
             self.assertEqual(hits, [])
 
-    async def test_click_recovers_from_stale_index_and_detached_node(self):
-        from contextlib import asynccontextmanager
+    @asynccontextmanager
+    async def indexed_page(self, html, selectors):
+        browser = self.rec.browser
+        async with browser.playwright_page(self.recording.settings):
+            page = browser.page
+            await page.set_content(html)
 
+            @asynccontextmanager
+            async def by_index(index):
+                element = await page.query_selector(selectors[index])
+                try:
+                    yield element, dict(role="img", name="图标")
+                finally:
+                    await element.dispose()
+
+            browser.element = by_index
+            yield page
+
+    async def test_badge_assertions_replay_on_the_badge(self):
+        self.row["stepMapping"][0]["sourceExpected"] = "数量为5且可见"
+        action = self.rec.tools().registry.execute_action
+        async with self.indexed_page(
+            "<button><span>保存</span><span>5</span></button>", ["span:last-child"]
+        ) as page:
+            args = dict(index=0, source_step_no=1, step_name="数量")
+            text = await action(
+                "assert_element_text",
+                dict(**args, quote="数量为5", expected_text="5", comparator="eq"),
+            )
+            visible = await action("assert_element_visible", dict(**args, quote="且可见"))
+            self.assertIsNone(text.error)
+            self.assertIsNone(visible.error)
+            self.assertFalse(self.rec.mismatched_orders)
+            text_step, visible_step = self.row["stepsJson"]
+            replay = replay_locator(page, text_step["locatorType"], text_step["locatorValue"])
+            self.assertEqual(text_step["operationValue"], "5")
+            self.assertEqual(await replay.text_content(), "5")
+            replay = replay_locator(page, visible_step["locatorType"], visible_step["locatorValue"])
+            self.assertTrue(await replay.is_visible())
+            await page.locator("span:last-child").evaluate("el => el.hidden = true")
+            self.assertFalse(await replay.is_visible())
+            self.assertTrue(await page.locator("button").is_visible())
+
+    async def test_click_keeps_distinct_or_interactive_children(self):
+        html = """
+        <button>详情<span class="close">×</span></button>
+        <button><span role="button">打开</span></button>
+        <button><span tabindex="0">更多</span></button>
+        <button><span onclick="void 0">选项</span></button>
+        <button><span>数量</span><span class="badge">5</span></button>
+        <script>document.onclick = event => window.clicked = event.target</script>
+        """
+        selectors = [".close", "span[role]", "span[tabindex]", "span[onclick]", ".badge"]
+        action = self.rec.tools().registry.execute_action
+        async with self.indexed_page(html, selectors) as page:
+            for index, selector in enumerate(selectors):
+                with self.subTest(selector=selector):
+                    result = await action("click", dict(index=index))
+                    self.assertIsNone(result.error)
+                    step = self.row["stepsJson"][-1]
+                    replay = replay_locator(page, step["locatorType"], step["locatorValue"])
+                    self.assertTrue(
+                        await replay.evaluate(
+                            "(el, sel) => el === window.clicked && el.matches(sel)", selector
+                        )
+                    )
+
+    async def test_menu_click_uses_the_control_for_guard_preview_action_and_replay(self):
+        html = """
+        <div role="menuitem" style="width:500px"><svg width="16" height="16">
+          <path d="M0 0H16V16H0Z"/></svg><span>视频采集</span></div>
+        <script>document.onclick = event => window.clicked = event.target</script>
+        """
+        selectors = ["svg", "path", "span"]
+        action = self.rec.tools().registry.execute_action
+        browser = self.rec.browser
+        async with self.indexed_page(html, selectors) as page:
+            box = await page.get_by_role("menuitem").bounding_box()
+            for index, selector in enumerate(selectors):
+                with (
+                    self.subTest(selector=selector),
+                    patch.object(browser, "guard_action", wraps=browser.guard_action) as guard,
+                ):
+                    await page.evaluate("window.clicked = null")
+                    result = await action("click", dict(index=index))
+                    self.assertIsNone(result.error)
+                    guard.assert_called_once_with("视频采集")
+                    step = self.row["stepsJson"][-1]
+                    self.assertNotIn("图标", step["stepName"])
+                    self.assertEqual(step["locatorType"], "role")
+                    self.assertEqual(
+                        json.loads(step["locatorValue"]),
+                        dict(role="menuitem", name="视频采集", exact=True),
+                    )
+                    replay = replay_locator(page, step["locatorType"], step["locatorValue"])
+                    self.assertTrue(await replay.evaluate("el => el === window.clicked"))
+                    self.assertEqual(self.recording.preview.emit_step.call_args.args[0]["box"], box)
+
+    async def test_click_recovers_from_stale_index_and_detached_node(self):
         browser = self.rec.browser
         action = self.rec.tools().registry.execute_action
         self.recording.secrets.add("SECRET-MARKER")
@@ -594,8 +693,6 @@ class RoutingTests(unittest.TestCase):
                 browser.guard_action("保存")
 
     def test_config_and_environment_route_through_independent_replay(self):
-        from contextlib import asynccontextmanager
-
         from testing_agent_ai_worker.tasks.ui_case_generate import browser_use_recorder
 
         timeout = dict(status="failed", failedStepOrder=4, errorMessage="Timeout 8000ms exceeded")
@@ -646,6 +743,7 @@ class RoutingTests(unittest.TestCase):
                 agent.eventbus.stop = AsyncMock()
                 agent.agent_directory = rec.workspace / "agent"
                 element = AsyncMock()
+                element.evaluate_handle.return_value.as_element = Mock(return_value=None)
                 element.get_attribute.return_value = "password"
                 element.is_visible.return_value = True
                 element.evaluate.return_value = "登录"
@@ -756,10 +854,59 @@ class RoutingTests(unittest.TestCase):
                 rec.runner.assert_not_called()
 
 
+class IndexedElementTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        recording, case = fixture(self)
+        self.rec = BrowserUseRecorder(recording, case, _row(case))
+        self.browser = self.rec.browser
+        self.browser.page = Mock(url=self.rec.base, evaluate_handle=AsyncMock())
+        self.browser.cdp = AsyncMock()
+        self.browser.session = Mock(
+            agent_focus_target_id="tab",
+            get_dom_element_by_index=AsyncMock(
+                return_value=Mock(target_id="tab", backend_node_id=42, ax_node=None)
+            ),
+        )
+
+    async def test_stale_node_after_reload_is_recoverable(self):
+        self.browser.cdp.send.side_effect = Error("No node with given id found")
+        with self.assertRaises(Blocked) as stale:
+            async with self.browser.element(1):
+                self.fail("stale element was yielded")
+        self.assertEqual(stale.exception.category, "locator_ambiguous")
+        self.assertEqual(stale.exception.reason, "元素索引已失效")
+        self.browser.cdp.send.assert_awaited_once_with("DOM.resolveNode", {"backendNodeId": 42})
+
+        result = await self.rec.tools().registry.execute_action("click", dict(index=1))
+        self.assertIn("索引 1 已失效或无法唯一定位", result.error)
+        self.assertFalse(result.is_done)
+        self.assertIsNone(self.browser.blocked)
+        self.assertEqual(self.rec.row["stepsJson"], [])
+
+    async def test_failed_transfer_releases_object_even_if_context_is_gone(self):
+        self.browser.cdp.send.side_effect = [
+            {"object": {"objectId": "old"}},
+            Error("Execution context was destroyed"),
+            Error("Cannot find context"),
+        ]
+        with self.assertRaises(Blocked) as stale:
+            async with self.browser.element(1):
+                self.fail("stale element was yielded")
+        self.assertEqual(stale.exception.category, "locator_ambiguous")
+        self.browser.cdp.send.assert_awaited_with("Runtime.releaseObject", {"objectId": "old"})
+
+    async def test_action_error_is_not_a_lookup_failure(self):
+        self.browser.cdp.send.return_value = {"object": {"objectId": "current"}}
+        handle = Mock(dispose=AsyncMock())
+        self.browser.page.evaluate_handle.return_value = handle
+        with self.assertRaisesRegex(Error, "click failed"):
+            async with self.browser.element(1):
+                raise Error("click failed")
+        handle.dispose.assert_awaited_once()
+
+
 class ActionTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        from contextlib import asynccontextmanager
-
         from testing_agent_ai_worker.tasks.ui_case_generate import browser_use_recorder
 
         self.recording, self.case = fixture(self)
@@ -768,6 +915,7 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         self.rec = BrowserUseRecorder(self.recording, self.case, self.row)
         self.rec.browser.page = Mock(url=self.rec.base, goto=AsyncMock())
         self.element = AsyncMock()
+        self.element.evaluate_handle.return_value.as_element = Mock(return_value=None)
         self.element.evaluate.return_value = "登录"
         self.element.text_content.return_value = "实际名称"
 
@@ -883,8 +1031,6 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.row["stepsJson"][0]["locatorValue"], "#target")
 
     async def test_verify_repaired_steps_tolerates_known_state_assertion_timeout(self):
-        from contextlib import asynccontextmanager
-
         from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
         from testing_agent_ai_worker.tasks.ui_case_generate.browser_use_session import (

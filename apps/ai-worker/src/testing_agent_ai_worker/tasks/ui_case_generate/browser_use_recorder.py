@@ -18,7 +18,7 @@ from testing_agent_ai_worker.core.errors import safe_traceback
 from testing_agent_ai_worker.platform.task_reads import post_task_input
 
 from .browser_use_session import GuardedPage
-from .dom_locator_synthesizer import StateCheck, synthesize_locator
+from .dom_locator_synthesizer import StateCheck, resolve_interaction_target, synthesize_locator
 from .recorded_executor import Recording, _complete, _yaml
 from .recorded_guards import Blocked
 from .recorded_replay import BLOCKS
@@ -207,6 +207,12 @@ class BrowserUseRecorder:
                 async with AsyncExitStack() as stack:
                     try:
                         element, ax = await stack.enter_async_context(browser.element(index))
+                        if keyword == "click" and state is None:
+                            target = await stack.enter_async_context(
+                                resolve_interaction_target(element, promote_control=True)
+                            )
+                            if target is not element:
+                                element, ax = target, {}
                         locator = await synthesize_locator(browser.page, element, state, **ax)
                     except Blocked as exc:
                         if exc.category != "locator_ambiguous":
