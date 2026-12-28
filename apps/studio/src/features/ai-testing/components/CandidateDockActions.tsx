@@ -8,6 +8,10 @@ export type DockGenerateConfig = {
   loading: boolean
   disabled: boolean
   run: () => void
+  label?: string
+  inlineLabel?: string
+  compactLabel?: string
+  tooltip?: string
 }
 
 export function DockHintBar({ text, tooltip }: {
@@ -59,18 +63,19 @@ export function DockGenerateInlineAction({
 }
 
 export function DockCompactGenerateButton({ generate }: { generate: DockGenerateConfig }) {
+  const compactLabel = generate.compactLabel ?? '新版本'
   return (
-    <Tooltip title={generationTooltipText(generate.trialAvailable)}>
+    <Tooltip title={generate.tooltip ?? generationTooltipText(generate.trialAvailable)}>
       <span className="flex-none">
         <Button
           className="gc-candidate-compact-gen"
           icon={<ThunderboltOutlined aria-hidden />}
           loading={generate.loading}
           disabled={generate.disabled}
-          aria-label="生成新版本"
+          aria-label={generate.label ?? '生成新版本'}
           onClick={generate.run}
         >
-          新版本
+          {compactLabel}
         </Button>
       </span>
     </Tooltip>
@@ -82,6 +87,7 @@ export function CandidateGenerateDock({
   loading = false,
   disabled = false,
   disabledReason,
+  label = '生成新版本',
   onRun,
   extra,
 }: {
@@ -89,11 +95,12 @@ export function CandidateGenerateDock({
   loading?: boolean
   disabled?: boolean
   disabledReason?: string
+  label?: string
   onRun: () => void
   extra?: ReactNode
 }) {
   return (
-    <section className="gc-candidate-dock" aria-label="生成新版本">
+    <section className="gc-candidate-dock" aria-label={label}>
       <DockHintBar text="结果先进入候选，采用后用于下游" tooltip={tooltip} />
       <Tooltip title={disabled ? disabledReason : undefined}>
         <span className="block w-full">
@@ -105,7 +112,7 @@ export function CandidateGenerateDock({
             disabled={disabled}
             onClick={onRun}
           >
-            生成新版本
+            {label}
           </Button>
         </span>
       </Tooltip>

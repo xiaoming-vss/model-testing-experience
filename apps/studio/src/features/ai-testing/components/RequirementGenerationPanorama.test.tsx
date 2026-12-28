@@ -951,7 +951,7 @@ it('运行中节点显示状态且保留已采用内容', async () => {
   const inspector = screen.getByRole('complementary', { name: '阶段详情' })
   expect(within(inspector).getAllByText('生成中')).toHaveLength(2)
   expect(within(inspector).getByText('本次运行 · 完成后显示为候选')).toBeInTheDocument()
-  expect(within(reading).getByRole('button', { name: '录制式 UI 用例生成' })).toBeDisabled()
+  expect(within(inspector).getByRole('button', { name: '录制式 UI 用例生成' })).toBeDisabled()
   expect(within(inspector).queryByRole('button', { name: '生成新版本' })).toBeNull()
   expect(within(reading).getByRole('textbox', { name: '当前内容' })).toHaveTextContent('原内容')
   profiles.mockRestore(); current.mockRestore(); list.mockRestore()

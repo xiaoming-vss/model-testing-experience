@@ -110,6 +110,12 @@ describe('UiRecordedLiveMonitor', () => {
     expect(screen.getByText(/值: ••••/)).toBeInTheDocument()
     expect(screen.queryByText(/plain-secret/)).not.toBeInTheDocument()
 
+    // Toggle step rail collapsed and expanded
+    fireEvent.click(screen.getByRole('button', { name: /步骤 \(1\)/ }))
+    expect(screen.queryByLabelText('实时操作步骤')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /步骤 \(1\)/ }))
+    expect(screen.getByLabelText('实时操作步骤')).toBeInTheDocument()
+
     // Toggle overlay off and back on
     fireEvent.click(screen.getByRole('button', { name: /隐藏叠加层/ }))
     expect(screen.queryByLabelText('当前定位高亮框')).not.toBeInTheDocument()
@@ -169,6 +175,37 @@ describe('UiRecordedLiveMonitor', () => {
 
     await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1))
     expect(screen.getByText('独立回放验证')).toBeInTheDocument()
+    sse.close()
+  })
+
+  it('固定历史步骤只切换详情，实时画面始终使用当前步骤和视口', async () => {
+    const sse = createSseStream()
+    openEventStreamMock.mockResolvedValueOnce(sse.response)
+    render(<UiRecordedLiveMonitor requirementId="req-1" attemptId="att-2" />)
+    const previous = {
+      phase: 'exploring', functionCaseId: 'a', stepOrder: 1, stepName: '历史操作', keyword: 'click',
+      status: 'passed', locatorType: 'text', locatorValue: '历史按钮',
+      viewport: { width: 640, height: 360 }, box: { x: 64, y: 36, width: 64, height: 36 },
+    }
+    const current = {
+      ...previous, functionCaseId: 'b', stepName: '当前操作', status: 'running', locatorValue: '当前按钮',
+      viewport: { width: 1280, height: 720 }, box: { x: 640, y: 180, width: 128, height: 72 },
+    }
+    sse.push('snapshot', {
+      phase: 'exploring', steps: [previous, current], activeStep: current,
+      frame: { mime: 'image/jpeg', data: 'ZmFrZQ==', deviceWidth: 1280, deviceHeight: 720 },
+    })
+    const history = await screen.findByRole('button', { name: /历史操作/ })
+    fireEvent.click(history)
+    expect(screen.getByText('text: 历史按钮')).toBeVisible()
+    const overlay = screen.getByLabelText('当前定位高亮框')
+    expect(overlay).toHaveTextContent('当前操作')
+    expect(overlay.firstElementChild).toHaveStyle({ left: '50%', top: '25%' })
+    expect(history).toHaveTextContent('通过')
+    expect(history).not.toHaveTextContent('执行中')
+    expect(screen.getByRole('button', { name: /当前操作/ })).toHaveTextContent('执行中')
+    sse.push('phase', { phase: 'replaying', functionCaseId: 'b' })
+    await waitFor(() => expect(screen.queryByLabelText('当前定位高亮框')).toBeNull())
     sse.close()
   })
 

@@ -30,3 +30,16 @@ export function generationTooltipText(trialAvailable: boolean) {
 export function candidateLabel(candidate: CandidateSummary) {
   return `候选 ${candidate.candidateId.slice(0, 8)} · ${formatCompactTime(candidate.createdAt)}`
 }
+
+export function recordingDockConfig(disabled: boolean, run: () => void) {
+  return {
+    trialAvailable: false,
+    loading: false,
+    disabled,
+    run,
+    label: '录制式 UI 用例生成',
+    inlineLabel: '录制生成',
+    compactLabel: '录制生成',
+    tooltip: '在真实测试环境中录制并验证 UI 用例，结果先进入候选',
+  }
+}

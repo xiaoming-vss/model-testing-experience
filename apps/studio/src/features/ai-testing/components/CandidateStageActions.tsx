@@ -57,7 +57,8 @@ export function CandidateStageActions({
       <span className="gc-candidate-dock-label">候选 {candidate.candidateId.slice(0, 8)}</span>
       {!editing && generate ? (
         <DockGenerateInlineAction
-          tooltip={generationTooltipText(generate.trialAvailable)}
+          label={generate.inlineLabel}
+          tooltip={generate.tooltip ?? generationTooltipText(generate.trialAvailable)}
           loading={generate.loading}
           disabled={generate.disabled}
           onClick={generate.run}

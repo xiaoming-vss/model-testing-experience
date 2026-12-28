@@ -1,11 +1,12 @@
 import { CheckOutlined, ClockCircleOutlined, InfoCircleOutlined, LoadingOutlined } from '@ant-design/icons'
 import { Button, Tag } from 'antd'
 import type { ReactNode } from 'react'
-import { candidateModeLabel, generationTooltipText } from './candidateMeta'
+import { candidateLabel, candidateModeLabel, generationTooltipText } from './candidateMeta'
 import { DockCompactGenerateButton, DockHintBar, type DockGenerateConfig } from './CandidateDockActions'
 import { formatCompactTime } from '@/utils/format'
 import type { GenerationChainStage } from '../api/generationChain.api'
 import type { CandidateChainKind, CandidateDetail, CandidateSourceTrace, CandidateSummary, CurrentStage } from '../api/generationCandidates.contract'
+import type { UiRecordedCasesArtifact } from '../api/uiRecorded.contract'
 
 export function SourceTraceCard({ sourceTrace, stage, kind, selectedIsCurrent, detailPending, stageLabel }: {
   sourceTrace?: CandidateSourceTrace[]
@@ -79,15 +80,18 @@ export function AdoptedCard({ current, summary, selectedIsCurrent, disabled, onS
   disabled?: boolean
   onSelect: () => void
 }) {
-  return <button type="button" className={`gc-candidate-adopted${selectedIsCurrent ? ' is-selected' : ''}`} aria-label="查看当前内容" aria-pressed={selectedIsCurrent} disabled={disabled} onClick={onSelect}>
+  const hasAdopted = Boolean(current?.candidateId)
+  return <button type="button" className={`gc-candidate-adopted${selectedIsCurrent ? ' is-selected' : ''}`} aria-label="查看当前内容" aria-pressed={selectedIsCurrent} disabled={disabled || (!hasAdopted && !selectedIsCurrent)} onClick={onSelect}>
     <span className="gc-candidate-adopted-main">
-      <span className="gc-candidate-adopted-label"><CheckOutlined aria-hidden />当前采用</span>
+      <span className={hasAdopted ? 'gc-candidate-adopted-label' : 'inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--app-surface-text-muted)] whitespace-nowrap'}>
+        {hasAdopted ? <CheckOutlined aria-hidden /> : null}当前采用
+      </span>
       <span className="gc-candidate-adopted-id">{current?.candidateId ? <span className="gc-candidate-mono">{current.candidateId.slice(0, 8)}</span> : '尚未采用'}</span>
       {summary ? <span className="gc-candidate-adopted-time">{formatCompactTime(summary.createdAt)}</span> : null}
       {current?.invalidatedAt ? <Tag color="warning">已采用 · 待更新</Tag> : null}
       {current?.active ? <Tag color="processing">生成中</Tag> : null}
     </span>
-    <span className="gc-candidate-adopted-action">{selectedIsCurrent ? '查看中' : '查看'}</span>
+    {hasAdopted ? <span className="gc-candidate-adopted-action">{selectedIsCurrent ? '查看中' : '查看'}</span> : null}
   </button>
 }
 
@@ -105,7 +109,7 @@ export function RecentCandidates({ items }: { items: CandidateSummary[] }) {
 }
 
 
-export function CandidateEvidenceCard({ sourceTrace, stage, kind, selectedIsCurrent, current, candidate, stageLabel, onLatest }: {
+export function CandidateEvidenceCard({ sourceTrace, stage, kind, selectedIsCurrent, current, candidate, uiRecordedCases, stageLabel, onLatest }: {
   sourceTrace?: CandidateSourceTrace[]
   stage: GenerationChainStage
   kind: CandidateChainKind
@@ -113,6 +117,7 @@ export function CandidateEvidenceCard({ sourceTrace, stage, kind, selectedIsCurr
   current?: CurrentStage
   onLatest?: () => void
   candidate?: CandidateDetail
+  uiRecordedCases?: UiRecordedCasesArtifact | null
   stageLabel: (stage: string) => string
 }) {
   const sourceLabel = sourceTrace?.length
@@ -130,6 +135,12 @@ export function CandidateEvidenceCard({ sourceTrace, stage, kind, selectedIsCurr
   const basisTitle = basisSources?.length
     ? basisSources.map(item => `${stageLabel(item.stage)} · 候选 ${item.candidateId} · 快照 ${item.snapshotId}`).join('\n')
     : undefined
+  const uiRepo = uiRecordedCases?.sourceRepository
+  const uiSourceLabel = uiRecordedCases
+    ? uiRepo
+      ? `${uiRepo.pathWithNamespace}${uiRepo.sourceConsulted ? ' · 已参考源码' : ' · 未参考源码'}`
+      : '纯浏览器 · 未参考源码'
+    : undefined
   return <section className="gc-candidate-info-card" aria-label="来源与依据">
     <div className="gc-candidate-info-head"><InfoCircleOutlined aria-hidden />来源与依据</div>
     {selectedIsCurrent && current?.upstreamDrift?.length ? <div className="text-xs text-app-status-warning-text">
@@ -142,6 +153,18 @@ export function CandidateEvidenceCard({ sourceTrace, stage, kind, selectedIsCurr
       {onLatest && !current.active && <Button size="small" onClick={onLatest}>基于最新上游生成新候选</Button>}
     </div> : null}
     <div className="gc-candidate-info-row"><span>来源</span><strong>{sourceLabel}</strong></div>
+    {uiRecordedCases ? <>
+      <div className="gc-candidate-info-row">
+        <span>测试环境</span>
+        <strong title={uiRecordedCases.baseUrl}>
+          {uiRecordedCases.environmentName} · {uiRecordedCases.writeMode === 'read_only' ? '只读安全模式' : '允许写操作'}
+        </strong>
+      </div>
+      <div className="gc-candidate-info-row">
+        <span>源码参考</span>
+        <strong title={uiRepo?.commit}>{uiSourceLabel}</strong>
+      </div>
+    </> : null}
     {!selectedIsCurrent ? <div className="gc-candidate-info-row"><span>生成方式</span><strong>{generationLabel}</strong></div> : null}
     <div className="gc-candidate-info-row"><span>依据</span><strong title={basisTitle}>{basisLabel}</strong></div>
   </section>
@@ -152,4 +175,33 @@ export function CandidateModeTag({ candidate }: { candidate?: CandidateSummary }
   return mode && mode !== '生成'
     ? <span className={`gc-candidate-pill${mode === '试生成' ? ' is-trial' : ''}`}>{mode}</span>
     : null
+}
+
+export function CandidateVersionTiles({ items, showRunning, pending, onSelect }: {
+  items: CandidateSummary[]
+  showRunning: boolean
+  pending: boolean
+  onSelect: (id: string) => void
+}) {
+  if (!items.length && !showRunning) {
+    return pending ? null : <p className="gc-candidate-empty">暂无其他候选，生成后会显示在这里。</p>
+  }
+  return (
+    <div className="gc-candidate-grid" role="group" aria-label="选择候选版本">
+      {showRunning ? <RunningCandidateTile onSelect={() => onSelect('running')} /> : null}
+      {items.map(item => (
+        <button
+          key={item.candidateId}
+          type="button"
+          className="gc-candidate-tile"
+          onClick={() => onSelect(item.candidateId)}
+          title={`${candidateLabel(item)}${item.disposition === 'rejected' ? ' · 已拒绝' : ''}`}
+        >
+          <span className="gc-candidate-tile-name">候选 {item.candidateId.slice(0, 8)}</span>
+          <span className="gc-candidate-tile-meta">{candidateModeLabel(item)} · {formatCompactTime(item.createdAt)}</span>
+          {item.disposition === 'rejected' ? <span className="gc-candidate-tile-state">已拒绝</span> : null}
+        </button>
+      ))}
+    </div>
+  )
 }

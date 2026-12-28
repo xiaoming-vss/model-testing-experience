@@ -6,7 +6,7 @@ import { PerfAuditAction } from './PerfAuditAction'
 import { PerfCandidateView } from './PerfCandidateView'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Empty, Pagination, Radio, Select, Spin } from 'antd'
-import { CandidateGenerateDock } from './CandidateDockActions'
+import { CandidateGenerateDock, type DockGenerateConfig } from './CandidateDockActions'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, listItems } from '@/services/api'
@@ -20,7 +20,7 @@ import { UiRecordedGenerationModal, type UiRecordedRetry } from './UiRecordedGen
 import { UiRecordedLiveMonitor } from './UiRecordedLiveMonitor'
 import { canImportRecording } from '../utils/uiRecorded'
 import { UiRecordedReviewView } from './UiRecordedReviewView'
-import { getErrorMessage, formatCompactTime } from '@/utils/format'
+import { getErrorMessage } from '@/utils/format'
 import { generationCandidatesApi } from '../api/generationCandidates.api'
 import { useRevisionAttachments } from '../hooks/useRevisionAttachments'
 import { useGenerationStageLabels, type PerfTarget } from '../hooks/useRequirementGenerationChain'
@@ -29,8 +29,8 @@ import type { GenerationChainStage } from '../api/generationChain.api'
 import { GenerationArtifactFrame } from './GenerationArtifactFrame'
 import { CandidateStageActions } from './CandidateStageActions'
 import { RevisionPanel } from './RevisionPanel'
-import { AdoptedCard, CandidateEvidenceCard, CandidateImportDock, CandidateModeTag, RecentCandidates, RunningCandidateTile, RunningFocusCard, SourceTraceCard } from './CandidateProvenance'
-import { candidateLabel, candidateModeLabel, generationTooltipText, selectedMetaText } from './candidateMeta'
+import { AdoptedCard, CandidateEvidenceCard, CandidateImportDock, CandidateModeTag, RecentCandidates, CandidateVersionTiles, RunningFocusCard, SourceTraceCard } from './CandidateProvenance'
+import { candidateLabel, recordingDockConfig, generationTooltipText, selectedMetaText } from './candidateMeta'
 import { TraceablePointsView } from './TraceablePointsView'
 import { GeneratedCasesReviewView } from './GeneratedCasesReviewView'
 import { RequirementMaterialComparison } from './RequirementMaterialComparison'
@@ -343,8 +343,9 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
   const rawView = Boolean(content) && !apiReview && (finalApiReading || !hasVisualView || (edit !== null && !visualEditable) || viewMode === 'raw' || !canRenderVisual(kind, edit ?? content ?? ''))
   const readingRaw = rawView && edit === null
   const edgeToEdgeRaw = readingRaw && sidebarMode
-  // 范围分析、历史需求关联和历史用例核验阅读态自带左右分栏和滚动；测试点与完整用例图谱使用全宽画布工作台。以上阅读态不再叠加外层 16px 内距。
-  const edgeToEdgeRail = sidebarMode && Boolean(content) && !rawView && (kind === 'perf' || (kind === 'function' && stage.stage === 'requirement_analysis') || stage.stage === 'historical_requirement_relations' || stage.stage === 'historical_test_case_verification')
+  // 范围分析、历史需求关联、历史用例核验和 UI 录制（含实时监控与阅读态）自带分栏和滚动；测试点与完整用例图谱使用全宽画布工作台。以上不再叠加外层 16px 内距。
+  const uiLiveMonitoring = selectedIsRunning && kind === 'ui' && Boolean(stage.activeRunId || liveAttemptId)
+  const edgeToEdgeRail = sidebarMode && (uiLiveMonitoring || (Boolean(content) && !rawView && (kind === 'perf' || (kind === 'ui' && Boolean(uiRecordedCases)) || (kind === 'function' && stage.stage === 'requirement_analysis') || stage.stage === 'historical_requirement_relations' || stage.stage === 'historical_test_case_verification')))
   const edgeToEdgeGraph = sidebarMode && Boolean(content) && !rawView && kind === 'function' && (stage.stage === 'case_names' || stage.stage === 'detailed_cases')
   const sourceTraceView = <SourceTraceCard sourceTrace={sourceTrace} stage={stage} kind={kind} selectedIsCurrent={selectedIsCurrent} detailPending={detail.isPending} stageLabel={stageLabel} />
   const focusCard = selectedIsRunning ? <RunningFocusCard activeRunId={stage.activeRunId} /> : <section className="gc-candidate-focus" aria-label="当前查看">
@@ -373,14 +374,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     <div className="gc-candidate-section-head"><h3>其他候选</h3><span>{candidates.isPending ? '' : `${otherCount + (showRunningTile ? 1 : 0)} 个`}</span></div>
     {candidates.isPending ? <Spin size="small" /> : null}
     {candidates.error ? <Alert type="error" showIcon title={getErrorMessage(candidates.error)} action={<Button size="small" onClick={() => void candidates.refetch()}>重试</Button>} /> : null}
-    {otherCandidates.length || showRunningTile ? <div className="gc-candidate-grid" role="group" aria-label="选择候选版本">
-      {showRunningTile ? <RunningCandidateTile onSelect={() => changeSelection('running')} /> : null}{otherCandidates.map(item => <button key={item.candidateId} type="button" className="gc-candidate-tile" onClick={() => changeSelection(item.candidateId)}
-        title={`${candidateLabel(item)}${item.disposition === 'rejected' ? ' · 已拒绝' : ''}`}>
-        <span className="gc-candidate-tile-name">候选 {item.candidateId.slice(0, 8)}</span>
-        <span className="gc-candidate-tile-meta">{candidateModeLabel(item)} · {formatCompactTime(item.createdAt)}</span>
-        {item.disposition === 'rejected' ? <span className="gc-candidate-tile-state">已拒绝</span> : null}
-      </button>)}
-    </div> : !candidates.isPending ? <p className="gc-candidate-empty">暂无其他候选，生成后会显示在这里。</p> : null}
+    <CandidateVersionTiles items={otherCandidates} showRunning={showRunningTile} pending={candidates.isPending} onSelect={changeSelection} />
     {(candidates.data?.total ?? 0) > PAGE_SIZE ? <Pagination size="small" current={page} pageSize={PAGE_SIZE} total={candidates.data?.total} onChange={setPage} showSizeChanger={false} /> : null}
   </section>
   const inspectorBody = <>
@@ -390,14 +384,18 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     {candidateGrid}
     <div className="gc-candidate-info-group">
       <CandidateEvidenceCard sourceTrace={sourceTrace} stage={stage} kind={kind} selectedIsCurrent={selectedIsCurrent}
-        current={current.data} candidate={candidate} stageLabel={stageLabel} onLatest={kind !== 'ui' && access.can('execute') && !loading ? run : undefined} />
+        current={current.data} candidate={candidate} uiRecordedCases={uiRecordedCases} stageLabel={stageLabel} onLatest={kind !== 'ui' && access.can('execute') && !loading ? run : undefined} />
       <RecentCandidates items={candidates.data?.items ?? []} />
     </div>
   </>
   const canExecute = access.can('execute')
   const recordingBusy = Boolean(loading || current.data?.active || stage.state === 'running')
   const retryCandidate = canExecute && !recordingBusy && detail.data?.candidateId === selectedCandidateId && detail.data.content === content ? detail.data : null
-  const generateConfig = canExecute && kind !== 'ui' ? { trialAvailable, loading, disabled: generateActionDisabled, run } : undefined
+  const generateConfig: DockGenerateConfig | undefined = canExecute
+    ? kind === 'ui'
+      ? recordingDockConfig(recordingBusy, () => setRecording({}))
+      : { trialAvailable, loading, disabled: generateActionDisabled, run }
+    : undefined
   const perfAuditAction = kind === 'perf' && canExecute && detail.data ? <PerfAuditAction key={detail.data.candidateId} candidate={detail.data} projectId={projectId} requirementId={requirementId} stage={stage.stage} disabled={Boolean(loading || current.data?.active || editingDirty)} perform={perform} /> : null
   const canAdopt = Boolean(candidate && access.can('review') && candidate.disposition === 'available' && !selectedIsAdopted)
   const canEdit = Boolean(kind !== 'ui' && candidate && !candidate.apiMatchContext && access.can('write') && candidate.currentAttemptId)
@@ -414,14 +412,14 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
     {check && !check.canAdopt ? <Alert showIcon type="warning" title="还不能采用" description={<ul>{check.blockingSources.map(item => <li key={`${item.chainKind}:${item.stage}`}>{stageLabel(item.stage)}：内容或来源已变化，请刷新后重试</li>)}</ul>} /> : null}
   </section> : null
   const importDock = (!uiRecordedCases || uiRecordedCases.cases.some(canImportRecording)) && canExecute && finalStage && selectedIsCurrent && current.data?.candidateId && !current.data.invalidatedAt && (kind !== 'function' || functionSelection) ? <CandidateImportDock kind={kind} allImported={allImported} loading={loading} onOpenImport={openImport} generate={generateConfig} extra={perfAuditAction} /> : null
-  const generateDock = generateConfig ? <CandidateGenerateDock tooltip={generationTooltipText(Boolean(trialAvailable))} loading={loading} disabled={Boolean(generateActionDisabled)} onRun={run} extra={perfAuditAction} /> : null
+  const generateDock = generateConfig ? <CandidateGenerateDock tooltip={generateConfig.tooltip ?? generationTooltipText(Boolean(trialAvailable))} label={generateConfig.label} loading={generateConfig.loading} disabled={Boolean(generateConfig.disabled)} onRun={generateConfig.run} extra={perfAuditAction} /> : null
   const inspectorDock = candidateActions ?? importDock ?? generateDock
   const showModuleProgress = Boolean(!stage.casePreparation && stage.moduleGeneration && (stage.state === 'running' || stage.state === 'failed') && (selectedIsRunning || (!current.isPending && !content && !current.data?.candidateId)))
   // 阅读态把优化面板放进右侧阶段栏；弹窗态仍放在正文下方。
   const revisionProps = { projectId, value: revisionInstruction, onChange: setRevisionInstruction, loading, onSubmit: revise, onCancel: () => setRevisionOpen(false), attachments: revisionAttachments.attachments, onAddAttachment: revisionAttachments.addAttachment, onRemoveAttachment: revisionAttachments.removeAttachment }
   return <><GenerationArtifactFrame hideHeader={sidebarMode} open={open} onCancel={close} title={`${stage.label} · 候选与当前内容`} className={`${chainStyles.scope} ${canvasStyles.scope} ${candidateStyles.scope} ${caseArtifactStyles.scope} generation-chain-modal`} footer={null}>
-    <div className={`flex min-h-0 flex-1 flex-col gap-3 ${apiReview || (kind === 'perf' && !rawView) ? 'overflow-hidden' : 'overflow-auto'} ${edgeToEdgeRaw || edgeToEdgeRail || edgeToEdgeGraph ? 'p-0' : 'p-4'}`}>
-      {kind === 'ui' && canExecute &&
+    <div className={`flex min-h-0 flex-1 flex-col gap-3 ${apiReview || uiLiveMonitoring || (kind === 'perf' && !rawView) || (kind === 'ui' && Boolean(uiRecordedCases) && !rawView) ? 'overflow-hidden' : 'overflow-auto'} ${edgeToEdgeRaw || edgeToEdgeRail || edgeToEdgeGraph ? 'p-0' : 'p-4'}`}>
+      {!sidebarMode && kind === 'ui' && canExecute &&
         <Button type="primary" className="self-start" disabled={recordingBusy} onClick={() => setRecording({})}>录制式 UI 用例生成</Button>}
       {stage.state === 'failed' ? <Alert showIcon type="error" title={stage.errorMessage || '阶段执行失败，Worker 未返回具体原因'} /> : null}
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -430,7 +428,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
           {detail.error && selectedId !== 'current' && !selectedIsRunning ? <Alert showIcon type="error" title="候选读取失败" description={getErrorMessage(detail.error)} action={<Button onClick={() => void detail.refetch()}>重试</Button>} /> : null}
           {candidate?.agentCheck && edit === null && candidate.snapshotId === candidate.agentCheck.snapshotId
             ? <CandidateSelfCheck check={candidate.agentCheck} /> : null}
-          {selectedIsRunning ? (kind === 'ui' && (stage.activeRunId || liveAttemptId) ? <UiRecordedLiveMonitor requirementId={requirementId} attemptId={stage.activeRunId || liveAttemptId || ''} onCompleted={refresh} /> : !showModuleProgress ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={preparationLabel(stage) ?? "正在生成新候选，完成后自动显示为候选"} /> : null) : content ? <div className="min-h-0 flex-1 flex flex-col">
+          {selectedIsRunning ? (uiLiveMonitoring ? <UiRecordedLiveMonitor requirementId={requirementId} attemptId={stage.activeRunId || liveAttemptId || ''} edgeToEdge={sidebarMode} onCompleted={refresh} /> : !showModuleProgress ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={preparationLabel(stage) ?? "正在生成新候选，完成后自动显示为候选"} /> : null) : content ? <div className="min-h-0 flex-1 flex flex-col">
             <div className={readingRaw ? 'gc-reading-body min-h-0 flex-1 flex flex-col' : 'flex min-h-0 min-w-0 w-full flex-1 flex-col'}>
               {apiReview ? <ApiCandidateResultView key={detailId} data={apiReview}
                 sources={detail.data?.candidateId === detailId && detail.data?.content === content ? detail.data.apiMatchCaseSources : undefined} />
@@ -451,7 +449,7 @@ export function CandidateStageWorkspace({ requirementId, requirementName = requi
                         } : undefined} /> : kind === 'api'
                       ? stage.stage === 'interface_extract' ? <ApiConfigDiagramView content={content} />
                         : <ApiDesignDiagramView content={content} onShowRaw={() => setViewMode('raw')} />
-                      : uiRecordedCases ? <UiRecordedReviewView key={selectedCandidateId} artifact={uiRecordedCases} onShowRaw={() => setViewMode('raw')}
+                      : uiRecordedCases ? <UiRecordedReviewView key={selectedCandidateId} artifact={uiRecordedCases}
                         onRetry={retryCandidate ? ids => setRecording({ retry: { ids, artifact: uiRecordedCases, candidateId: retryCandidate.candidateId, expectedCandidateToken: retryCandidate.candidateToken } }) : undefined} />
                       : null}</div>
           </div> : !detail.isPending && !current.isPending && !showModuleProgress ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="此阶段还没有可查看的内容" /> : null}
